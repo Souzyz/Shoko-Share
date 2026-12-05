@@ -1,0 +1,20 @@
+# Datos y secretos: jamás en Git
+# Los patrones sin "/" inicial aplican a cualquier profundidad: ocultan también
+# un data/ o build/ anidado. Es deliberado (falla hacia la privacidad), pero si
+# algún día se versionan fixtures en un directorio con ese nombre, hay que
+# reincluirlas con una regla explícita (p. ej. `!tests/fixtures/data/`).
+data/
+.env
+
+# Configuración local de herramientas de desarrollo
+.claude/
+
+# Entornos y artefactos de Python
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.coverage

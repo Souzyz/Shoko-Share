@@ -1,0 +1,112 @@
+# Valores por defecto NO secretos de ASUNA.
+# Los secretos jamás van aquí: llegan por variables de entorno o `.env` (fuera de Git).
+# Este archivo se lee con el lector propio de subconjunto YAML (simple_yaml.py):
+# solo mapeos anidados y escalares simples.
+
+timezone: America/Mexico_City
+
+# Dueno de los datos personales. owner_id acota toda la memoria; jamas
+# proviene del modelo ni del texto del usuario.
+identity:
+  owner_id: max
+
+paths:
+  data_dir: data
+  persona_dir: persona
+
+ttl:
+  working_memory_hours: 36
+  daily_memory_days: 10
+  pending_action_minutes: 10
+  calendar_cache_minutes: 30
+
+budget:
+  monthly_limit_mxn: 400.0
+  daily_limit_mxn: 20.0
+  warn_ratio: 0.8
+
+memory:
+  max_working_content_chars: 4000
+  max_context_chars: 6000
+
+session:
+  max_recent_turns: 20
+  max_turn_chars: 8000
+  max_summary_chars: 12000
+
+logging:
+  level: INFO
+  max_bytes: 1000000
+  backup_count: 5
+
+llm:
+  provider: fake
+  model: gpt-5.4-mini-2026-03-17
+  timeout_s: 30.0
+
+# Runtime local de inferencia (p. ej. Ollama, API nativa). Solo loopback:
+# la validacion rechaza cualquier direccion LAN o remota.
+local:
+  # Perfil tipado (CL-2): ligero (qwen3.5:4b, soportado) | calidad
+  # (qwen3.5:9b, PREPARADO sin validar) | personalizado (bloque
+  # `personalizado` o claves legadas). Sin seleccion automatica.
+  perfil: ligero
+  # Fallback SOLO si se configura explicitamente (modelo distinto); vacio = sin fallback.
+  fallback_model: null
+  base_url: http://127.0.0.1:11434
+  # Claves legadas: solo las consulta perfil=personalizado; con un perfil de
+  # catalogo deben quedarse en estos valores (cambiarlas es un error, nunca
+  # se ignoran en silencio).
+  model: qwen3.5:4b
+  timeout_s: 120.0
+  think: false
+  stream: false
+  keep_alive: 10m
+
+conversation:
+  max_total_context_chars: 16000
+  max_session_context_chars: 6000
+  max_working_context_chars: 6000
+
+# Presencia de Shoko (C11). enabled=false recorre el mismo motor de presencia
+# y deja siempre calma/0; no existe una rama que salte el pipeline.
+presence:
+  enabled: true
+
+# Scheduler de recordatorios (Bloque 3B).
+scheduler:
+  lease_seconds: 120
+  max_attempts: 5
+  poll_cap_s: 60.0
+
+# Notificaciones del sistema. show_content=false por defecto (decision 2
+# del usuario): el toast solo dice que hay un recordatorio.
+notifications:
+  backend: auto
+  show_content: false
+
+# Memoria funcional: TTL de propuesta, exclusiones (90 dias), rate-limit
+# (dos por hora), fecha de revision de lo sensible (solo se almacena) y
+# limites de recuperacion.
+memory_functional:
+  proposal_ttl_minutes: 10
+  exclusion_days: 90
+  max_proposals_per_hour: 2
+  review_days: 90
+  max_retrieved: 6
+  max_retrieval_chars: 1500
+
+# Tarifas en USD por millon de tokens. Fuente de verdad unica: este archivo.
+# Verificadas el 2026-07-20 contra fuentes publicas de precios de OpenAI.
+pricing:
+  version: openai-2026-07-20
+  usd_to_mxn: 20.0
+  models:
+    gpt-5.4-mini-2026-03-17:
+      input_usd_per_mtok: 0.75
+      cached_input_usd_per_mtok: 0.075
+      output_usd_per_mtok: 4.5
+    gpt-5.4-mini:
+      input_usd_per_mtok: 0.75
+      cached_input_usd_per_mtok: 0.075
+      output_usd_per_mtok: 4.5

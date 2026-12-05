@@ -1,0 +1,11 @@
+-- Revisión lógica de invalidación por owner (correctivo de M2-C).
+--
+-- `cutoff_at` es un corte TEMPORAL (qué antigüedad se excluye del contexto) y
+-- solo avanza al máximo: una mutación confirmada con un instante igual o
+-- anterior al corte vigente no lo mueve, así que comparar el corte antes y
+-- después de una lectura no detecta todas las invalidaciones. `revision` es
+-- la versión de invalidación: sube en 1 en la MISMA sentencia (y por tanto en
+-- la misma transacción) que avanza el corte, con cada mutación confirmada que
+-- invalida contexto, aunque su instante no lo mueva. Aditiva: las filas
+-- existentes conservan su corte y parten de 0.
+ALTER TABLE context_cutoffs ADD COLUMN revision INTEGER NOT NULL DEFAULT 0 CHECK (revision >= 0);

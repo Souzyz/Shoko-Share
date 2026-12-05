@@ -1,0 +1,73 @@
+[build-system]
+requires = ["setuptools>=69.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "asuna"
+dynamic = ["version"]
+description = "ASUNA — asistente personal permanente. Proyecto privado, sin distribución."
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "pydantic>=2.7",
+    "pydantic-settings>=2.3",
+    "fastapi>=0.111",
+    "uvicorn>=0.30",
+    "httpx>=0.27",
+    "pypdf==6.19.0",
+    "cryptography>=42.0",
+    "google-api-python-client>=2.130",
+    "google-auth-oauthlib>=1.2",
+    "tzdata>=2024.1",
+    "openai==2.46.0",
+    # Interfaz Desktop (C5). Versiones fijadas aprobadas por el usuario.
+    "PySide6==6.11.1",
+    "qasync==0.28.0",
+    # Tipografía matemática local; versiones usadas en las capturas Qt.
+    "ziamath==0.13",
+    "ziafont==0.11",
+    "latex2mathml==3.81.1",
+]
+
+[project.optional-dependencies]
+voice = ["faster-whisper==1.2.1"]
+pdf-ocr = ["rapidocr==3.9.2", "pypdfium2==5.13.0", "onnxruntime==1.30.0"]
+notion = ["mcp==2.2.0", "truststore==0.10.4"]
+agenda = ["icalendar==7.3.0", "python-dateutil==2.9.0.post0"]
+dev = [
+    "pytest>=8.2",
+    "pytest-asyncio>=0.23",
+    "pytest-qt==4.5.0",
+]
+
+[tool.setuptools.dynamic]
+# Única fuente de verdad de la versión: `asuna.__version__` (ver __init__.py).
+version = {attr = "asuna.__version__"}
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+"asuna.config" = ["defaults.yaml"]
+"asuna.storage" = ["migrations/*.sql"]
+"asuna.documents" = ["OCR_NOTICE.md", "OCR_LICENSE.txt"]
+"asuna.interfaces.notifications" = ["*.ps1"]
+"asuna.interfaces.desktop" = [
+    "*.ps1",
+    "assets/*.ico",
+    "assets/*.md",
+    "assets/*.txt",
+    "assets/iconos/*.png",
+]
+"asuna.persona" = ["factory/*.md", "factory/*.yaml"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+markers = [
+    "hardware_smoke: pruebas que requieren la Raspberry Pi fisica; excluidas de la suite normal",
+    "manual_smoke: pruebas manuales opt-in contra servicios reales; excluidas de la suite normal",
+    "local_smoke: pruebas manuales opt-in contra el runtime local real (Ollama); excluidas de la suite normal",
+    "desktop_smoke: smokes reales del Desktop congelado (C10.7); doble candado: -m desktop_smoke + ASUNA_SMOKE_CONFIRM=1; excluidas de la suite normal",
+    "hands_live: Manos reales sobre el escritorio, navegador o papelera de Windows; doble candado: -m hands_live + SHOKO_HANDS_LIVE=1; excluidas de la suite normal",
+]
+addopts = "-m 'not hardware_smoke and not manual_smoke and not local_smoke and not desktop_smoke and not hands_live'"

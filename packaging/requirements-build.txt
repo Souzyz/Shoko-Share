@@ -1,0 +1,5 @@
+# Pin de la herramienta de CONSTRUCCIÓN (C10.6), autorizada por la
+# arquitectura C10 aprobada por el usuario. El build real NO instala desde este
+# archivo: usa el lock COMPLETO build-lock-win-py312.txt (transitivas,
+# hooks y backend incluidos), del que esta línea es solo el resumen humano.
+pyinstaller==6.21.0
