@@ -37,6 +37,7 @@ from asuna.config.actions_local import LocalActionsSettings
 from asuna.config.worker_vm import WorkerVMSettings
 from asuna.config.agenda import AgendaSettings
 from asuna.config.hands import HandsSettings
+from asuna.config.glasses import GlassesSettings
 
 # Ruta del archivo de defaults empaquetado. Derivada del propio paquete con
 # pathlib: válida en Windows y en Linux sin rutas absolutas en código.
@@ -533,6 +534,7 @@ class AsunaSettings(BaseSettings):
     worker_vm: WorkerVMSettings = Field(default_factory=WorkerVMSettings)
     agenda: AgendaSettings = Field(default_factory=AgendaSettings)
     hands: HandsSettings = Field(default_factory=HandsSettings)
+    glasses: GlassesSettings = Field(default_factory=GlassesSettings)
     scheduler: SchedulerSettings = Field(default_factory=SchedulerSettings)
 
     @model_validator(mode="after")

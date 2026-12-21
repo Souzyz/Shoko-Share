@@ -491,6 +491,15 @@ async def build_app(
             notion = NotionNotesService(NotionNotesRepo(db), crypto, NotionClient(tokens, settings.notion),
                 tokens, owner_id=settings.identity.owner_id, settings=settings.notion)
 
+        # Fotos de las gafas: mismo proveedor, presupuesto y tarifa que el
+        # chat. Un proveedor sin visión deja la ruta apagada (fail-closed).
+        photo_gateway = None
+        if isinstance(active_provider, OpenAIProvider):
+            photo_gateway = LLMGateway(active_provider.for_images(), budget=budget,
+                                       cost_calculator=calculator, default_timeout_s=default_timeout_s)
+        elif active_provider.supports_images:
+            photo_gateway = gateway
+
         # Manos: tareas en la PC con autorización por tarea. Sin clave maestra,
         # desactivado o fuera de Windows no se ofrece (fail-closed).
         from asuna.hands.composition import build_hands
@@ -582,6 +591,7 @@ async def build_app(
             # `suggest_link`.
             suggest_links_tool=settings.memory_functional.suggest_links,
             hands=hands_pair[1] if hands_pair else None,
+            photo_gateway=photo_gateway,
         )
         return AppContext(
             settings=settings,

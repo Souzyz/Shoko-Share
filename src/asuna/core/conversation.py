@@ -79,6 +79,7 @@ from asuna.documents.models import (
     PdfError, PdfSelection, select_excerpts, with_pdf_sources, PDF_FOOTER, document_scope_text,
     explicit_web_with_document,
 )
+from asuna.core.photo import PHOTO_POLICY
 from asuna.core.presence.copy import (
     SIN_COPY,
     componer_con_copy,
@@ -276,6 +277,10 @@ def _hay_accion_confirmada(
         ):
             return True
     return False
+
+
+class PhotoUnavailableError(ConversationError):
+    """El proveedor configurado no admite fotos en la conversación."""
 
 
 class RutaLocal(enum.Enum):
@@ -627,6 +632,7 @@ class ConversationService:
         daily_brief_provider=None,
         app_flows_provider: Callable[[], Awaitable[AppFlows]] | None = None,
         hands=None,
+        photo_gateway: LLMGateway | None = None,
     ) -> None:
         limits = conversation if conversation is not None else ConversationSettings()
         # Manos (tareas en la PC): capacidad determinista opcional. El modelo
@@ -637,6 +643,9 @@ class ConversationService:
         self._working_memory = working_memory
         self._gateway = gateway
         self._research_gateway = research_gateway or gateway
+        # Solo los turnos con foto (gafas). None = no disponible: el chat
+        # ordinario sigue sin enviar imágenes a ningún proveedor.
+        self._photo_gateway = photo_gateway
         self._web = web
         self._documents = documents
         self._documents_local = documents_local
@@ -800,6 +809,55 @@ class ConversationService:
             # consumirla; releer el historial no la reproduce. Sin texto a Unity.
             reply = reply.model_copy(update={"avatar_gesture": gesture_for_turn(
                 cleaned_text, turno.senal, explanatory=len(reply.text) > 180)})
+        return reply
+
+    @property
+    def photos_available(self) -> bool:
+        return self._photo_gateway is not None
+
+    async def handle_photo(
+        self,
+        session_id: str,
+        question: str,
+        photo_base64: str,
+        now: datetime | None = None,
+    ) -> ConversationReply:
+        """Un turno con foto. SOLO conversa: a diferencia de `handle`, no
+        pasa por Manos, recordatorios, propuestas de memoria, web ni
+        documentos, así que ningún texto fotografiado ni un «sí» desde las
+        gafas puede activar una acción. Conserva Persona, presencia, memoria
+        (lectura), ScopeGuard, presupuesto y post-guard.
+
+        La foto no se persiste: en la sesión queda la pregunta y la respuesta."""
+        self._validate_session_id(session_id)
+        if now is not None and now.tzinfo is None:
+            raise ConversationError("now debe tener zona horaria (UTC).")
+        if self._photo_gateway is None:
+            raise PhotoUnavailableError("El proveedor configurado no admite fotos.")
+        moment = now if now is not None else utc_now()
+        cleaned_text = self._session.validate_turn_text(question)
+        turno = self._presencia.preparar(cleaned_text, moment)
+        async with self._serialize_session(session_id):
+            template = None
+            category = ScopeCategory.ALLOWED_PERSONAL
+            try:
+                decision = self._scope_guard.classify(cleaned_text)
+                if decision.category is not ScopeCategory.ALLOWED_PERSONAL:
+                    category = decision.category
+                    template = render_decision(decision)
+            except asyncio.CancelledError:
+                raise
+            except Exception as error:  # noqa: BLE001 - fail-closed deliberado
+                logger.error("ScopeGuard falló en un turno con foto (%s).", type(error).__name__)
+                template = render_template("guard_failure")
+            if template is not None:
+                reply = await self._intercepted_reply(
+                    session_id, cleaned_text, moment, text=template,
+                    scope_category=category, ruta=RutaLocal.GUARD_RECHAZO, turno=turno)
+            else:
+                reply = await self._handle_locked(
+                    session_id, cleaned_text, moment, turno, photo=photo_base64)
+        await self._presencia.confirmar(turno, accion_confirmada=False)
         return reply
 
     async def _despachar(
@@ -1515,10 +1573,13 @@ class ConversationService:
         document: PdfCollection | None = None,
         study_selection: tuple[str, int] | None = None,
         study_task: StudyKind | None = None,
+        photo: str | None = None,
     ) -> ConversationReply:
         persona = self._persona_loader.load()
         persona_block = persona.system_block()
         idioma_respuesta = idioma_de_persona(persona.preferencias)
+        if photo is not None:
+            persona_block += PHOTO_POLICY
         local_sources = web_request is not None and self._research_gateway.provider_name == "local"
         if local_sources:
             # This instruction is budgeted with the system, and only reaches
@@ -1538,7 +1599,7 @@ class ConversationService:
         task = StudyTask(kind=study_task, language=idioma_respuesta or "es") if study_task else None
         provider_text = instruction(task) if task is not None else cleaned_text
         app_flows = AppFlows()
-        if self._app_flows_provider is not None:
+        if self._app_flows_provider is not None and photo is None:
             try:
                 available = await self._app_flows_provider()
                 if isinstance(available, AppFlows):
@@ -1664,6 +1725,7 @@ class ConversationService:
         # pueden afirmar cosas distintas.
         politica_sugerencias = (
             self._memories is not None and self._suggest_memory_tool and web_result is None and pdf_result is None
+            and photo is None
         )
         # M2-E: `suggest_link` es SUBORDINADA. Requiere que se declare la de
         # recuerdos (misma política de herramientas), su propio interruptor y
@@ -1688,11 +1750,11 @@ class ConversationService:
             ) if activa
         )
         screen_reference = (self._hands.screen_reference(session_id) if self._hands is not None
-                            and pdf_result is None and web_result is None else None)
+                            and pdf_result is None and web_result is None and photo is None else None)
         # Explicit/contextual requests keep the model's resolved query. The
         # automatic factual gate only offers the tool; its query is this
         # user's question, never terms taken from memories, screen or documents.
-        web_ready = (web_result is None and pdf_result is None and self._web is not None
+        web_ready = (web_result is None and pdf_result is None and photo is None and self._web is not None
                      and self._web.available and self._research_gateway.supports_tools)
         explicit_web = web_ready and lookup_candidate(cleaned_text, snapshot.turns, moment)
         automatic_web = (web_ready and not explicit_web and document is None
@@ -1724,14 +1786,15 @@ class ConversationService:
         capacidades = bloque_de_capacidades(
             capacidades_del_turno(
                 app_flows=app_flows, idioma_respuesta=idioma_respuesta,
-                recordatorios=self._reminders,
-                memoria=self._memories,
+                # Un turno con foto no llega a esos flujos: no se anuncian.
+                recordatorios=self._reminders if photo is None else None,
+                memoria=self._memories if photo is None else None,
                 herramientas_declaradas=tuple(t.name for t in tools),
                 avatar_integrado=self._avatar_integrado,
                 avatar_estado=avatar_state,
-                web_disponible=self._web is not None and self._web.available,
+                web_disponible=photo is None and self._web is not None and self._web.available,
                 fuentes_web=web_result is not None,
-                pdf_disponible=self._documents is not None and self._documents_local,
+                pdf_disponible=photo is None and self._documents is not None and self._documents_local,
                 fuentes_pdf=pdf_result is not None,
             )
         )
@@ -1766,6 +1829,11 @@ class ConversationService:
             screen_reference=screen_reference,
             )
         )
+
+        if photo is not None:
+            # El mensaje actual es siempre el último; solo él lleva la foto.
+            messages[-1] = messages[-1].model_copy(update={"images": (photo,)})
+            gateway = self._photo_gateway
 
         usage_recorded = True
         accounting_error: str | None = None

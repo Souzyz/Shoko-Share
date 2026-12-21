@@ -17,6 +17,33 @@ export QT_QPA_PLATFORM=offscreen
 Copia `.env.example` a `.env` y pon tus propias claves si quieres usar
 proveedores externos. `data/` y `.env` nunca se versionan.
 
+## Fotos desde las gafas
+
+`asuna glasses serve` atiende a la app del iPhone: recibe una foto y una
+pregunta, y devuelve el texto que se lee en voz alta. Solo conversa: una foto
+no puede activar Manos, recordatorios ni recuerdos nuevos, y no se guarda.
+
+1. `asuna glasses token` imprime una clave. Ponla en `.env` como
+   `ASUNA_GLASSES__TOKEN` y en el iPhone.
+2. `asuna glasses serve` escucha en `127.0.0.1:8787`, sin cifrar.
+3. En la Raspberry, `tailscale serve --bg 8787` lo publica con HTTPS solo para
+   tus propios dispositivos.
+
+```bash
+curl https://TU-RASPBERRY.ts.net/v1/gafas/capturas \
+  -H "Authorization: Bearer $CLAVE" -H "Content-Type: application/json" \
+  -d '{"capture_id":"<UUID nuevo>","mode":"preguntar","question":"¿Qué planta es?","photo":"<JPEG en base64>"}'
+```
+
+`mode` es `describir`, `leer` o `preguntar` (el único que lleva `question`). La
+respuesta siempre trae `status` y `text`, también cuando algo falla. Reintentar
+con el mismo `capture_id` devuelve la misma respuesta sin volver a cobrarla.
+
+**Con otro proveedor** (por ejemplo, un adaptador de Anthropic): basta con que
+declare `supports_images = True` y convierta `ChatMessage.images` al formato de
+su API. Son textos en base64; `image_media_type` (en `llm/models.py`) dice si
+cada uno es JPEG o PNG.
+
 ## Estructura
 
 | Ruta | Contenido |

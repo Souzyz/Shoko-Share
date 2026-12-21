@@ -22,6 +22,11 @@ ReasoningEffort = Literal["low", "medium", "high"]
 _STRICT_FROZEN = ConfigDict(frozen=True, extra="forbid", strict=True)
 
 
+def image_media_type(image_base64: str) -> str:
+    """Las gafas envían JPEG; las capturas de Manos son PNG."""
+    return "image/jpeg" if image_base64.startswith("/9j/") else "image/png"
+
+
 class ChatMessage(BaseModel):
     """Un turno de la conversación que se envía al proveedor."""
 
@@ -29,9 +34,10 @@ class ChatMessage(BaseModel):
 
     role: Literal["user", "assistant"]
     content: str = Field(min_length=1)
-    # Manos: capturas efímeras en base64 (PNG), locales por defecto. El modo
-    # visible puede autorizar OpenAI por ventana y sesión al preguntar.
-    # La conversación normal nunca las usa ni se persisten.
+    # Imágenes efímeras en base64; nunca se persisten. Manos: capturas PNG,
+    # locales por defecto; el modo visible puede autorizar OpenAI por ventana
+    # y sesión. Gafas: una foto JPEG por turno (`handle_photo`). El chat
+    # escrito nunca las usa.
     images: tuple[str, ...] = Field(default=(), max_length=4)
 
     @field_validator("content")

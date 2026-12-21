@@ -22,7 +22,9 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import ipaddress
 import os
+import secrets
 import sys
 import uuid
 from pathlib import Path
@@ -727,6 +729,54 @@ async def run_chat(settings: AsunaSettings) -> int:
         await app.close()
 
 
+def _is_loopback(host: str) -> bool:
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+async def run_glasses(settings: AsunaSettings) -> int:
+    """Servicio de fotos de las gafas: `python -m asuna glasses serve`."""
+    import uvicorn
+
+    from asuna.interfaces.api.glasses import create_glasses_app
+
+    glasses = settings.glasses
+    if glasses.token is None:
+        print(
+            "Falta la clave de las gafas: genera una con `asuna glasses "
+            "token` y ponla en ASUNA_GLASSES__TOKEN.",
+            file=sys.stderr,
+        )
+        return 2
+    app = await build_app(settings)
+    if not app.conversation.photos_available:
+        await app.close()
+        print(
+            "El proveedor configurado no puede ver fotos; elige uno con visión.",
+            file=sys.stderr,
+        )
+        return 2
+    if not _is_loopback(glasses.host):
+        print(
+            "Aviso: el servicio habla HTTP sin cifrar y quedará visible en la "
+            "red. Es más seguro dejarlo en 127.0.0.1 detrás de un túnel HTTPS.",
+            file=sys.stderr,
+        )
+    print(f"Servicio de las gafas en http://{glasses.host}:{glasses.port}")
+    # `app.close` va en el ciclo de vida del servidor: uvicorn relanza la señal
+    # de apagado al terminar y lo que quedara para después no llegaría a correr.
+    server = uvicorn.Server(uvicorn.Config(
+        create_glasses_app(app.conversation, glasses, on_close=app.close),
+        host=glasses.host, port=glasses.port, access_log=False, log_level="warning",
+    ))
+    await server.serve()
+    return 0
+
+
 _AUTOSTART_STATUS_TEXT = {
     "enabled": "Inicio con Windows: ACTIVADO (acceso administrado por ASUNA).",
     "off": "Inicio con Windows: desactivado.",
@@ -899,6 +949,17 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
 
+    glasses_parser = subparsers.add_parser(
+        "glasses", help="Fotos desde las gafas (servicio para el iPhone)"
+    )
+    glasses_sub = glasses_parser.add_subparsers(
+        dest="glasses_command", required=True
+    )
+    glasses_sub.add_parser(
+        "token", help="Genera y MUESTRA una clave de emparejamiento nueva"
+    )
+    glasses_sub.add_parser("serve", help="Atiende las fotos del iPhone")
+
     autostart_parser = subparsers.add_parser(
         "autostart", help="Inicio con Windows administrado por ASUNA"
     )
@@ -998,6 +1059,13 @@ def main(argv: list[str] | None = None) -> int:
 
             print(generate_master_key())
             return 0
+        if args.command == "glasses":
+            if args.glasses_command == "token":
+                # Igual que `key generate`: solo imprime, no guarda nada.
+                print(secrets.token_urlsafe(32))
+                return 0
+            settings = _load_settings_for_run()
+            return asyncio.run(run_glasses(settings))
         if args.command == "autostart":
             # No abre base, proveedor, clave ni logging: gestión local del acceso.
             return run_autostart(args)

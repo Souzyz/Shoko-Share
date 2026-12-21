@@ -44,6 +44,7 @@ from asuna.llm.models import (
     LLMResponse,
     ToolCallRequest,
     UsageMetadata,
+    image_media_type,
 )
 from asuna.llm.streaming import TextCallback, emit_text
 from asuna.llm.providers.base import (
@@ -136,7 +137,7 @@ class OpenAIProvider(LLMProvider):
                 if not self._allow_images or message.role != "user":
                     raise LLMProviderError("Esta ruta no tiene habilitado el envío de imágenes.")
                 item["content"] = [{"type": "input_text", "text": message.content}, *[
-                    {"type": "input_image", "image_url": "data:image/png;base64," + image,
+                    {"type": "input_image", "image_url": f"data:{image_media_type(image)};base64,{image}",
                      "detail": "high"} for image in message.images]]
         if request.tools_declared:
             payload["tools"] = [
