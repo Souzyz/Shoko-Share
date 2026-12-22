@@ -55,6 +55,7 @@ from asuna.interfaces.presentation.dtos import (
     MemoriaCursorDTO,
     MemoryGroupDTO,
     MemoryInventoryPageDTO,
+    MemoryProposalDTO,
     MemoryRowDTO,
     PendingActionResult,
     ProviderStatusDTO,
@@ -525,6 +526,7 @@ class PresentationFacade:
                     protegido=protegido,
                     fecha_iso=s.date,
                     revision_line=self._revision_line(s.review_due),
+                    clase=s.memory_class.value,
                 )
             )
         return tuple(
@@ -588,6 +590,7 @@ class PresentationFacade:
                 protegido=protegido,
                 fecha_iso=s.date,
                 revision_line=self._revision_line(s.review_due),
+                clase=s.memory_class.value,
             ))
         if actual is not None:
             grupos.append(MemoryGroupDTO(
@@ -627,7 +630,7 @@ class PresentationFacade:
         return captured
 
     async def propose_memory_correction(
-        self, ref: CandidateRef, texto: str
+        self, ref: CandidateRef, texto: str, *, interrumpe: bool = True
     ) -> MemoryCorrectionResult:
         """Propone corregir un recuerdo a la versión EXACTA que el usuario vio
         (`ref.row_version`), en la pseudo-sesión aislada `memoria-ui`.
@@ -644,7 +647,8 @@ class PresentationFacade:
             return MemoryCorrectionResult(kind="unavailable")
         inner = asyncio.ensure_future(
             self._memory.propose_correction_if_version(
-                MEMORY_UI_SESSION, ref.memory_id, ref.row_version, texto
+                MEMORY_UI_SESSION, ref.memory_id, ref.row_version, texto,
+                **({} if interrumpe else {"interrupts": False}),
             )
         )
         external: asyncio.CancelledError | None = None
@@ -783,6 +787,24 @@ class PresentationFacade:
                     lineas=tuple(lines),
                 )
         return None
+
+    async def get_memory_proposal(self, session_id: str) -> MemoryProposalDTO | None:
+        """La propuesta de recuerdo viva de la sesión, con su contenido aparte."""
+        if self._memory is None:
+            return None
+        view = await self._memory.pending_view(session_id)
+        if view is None:
+            return None
+        return MemoryProposalDTO(
+            ref=PendingActionRef(
+                capability_kind="memory", session_id=session_id,
+                action_id=view.action_id, row_version=view.row_version,
+                action_kind=view.kind,
+            ),
+            contenido=view.content, clase=view.memory_class.value,
+            sensibilidad=view.sensitivity.value, ultimo_paso=view.last_step,
+            lineas=view.preview_lines,
+        )
 
     async def list_reminders_today(self) -> tuple[ReminderCardDTO, ...]:
         cards, _total = await self._today_cards()

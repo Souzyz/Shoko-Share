@@ -141,6 +141,23 @@ class MemoryView(BaseModel):
         return self.__repr__()
 
 
+class MemoryProposalView(BaseModel):
+    """Propuesta pendiente, con su contenido. Repr sin contenido."""
+
+    model_config = ConfigDict(frozen=True)
+
+    action_id: str
+    row_version: int
+    kind: Literal["create", "correct"]
+    content: str = Field(repr=False)
+    memory_class: MemoryClass
+    sensitivity: Sensitivity
+    # True: es sensible y ya hubo un primer sí; falta el segundo.
+    last_step: bool = False
+    # Las líneas que la conversación añade al texto de la respuesta.
+    preview_lines: tuple[str, ...] = Field(default=(), repr=False)
+
+
 class _CorrectionTargetGoneError(MemoryNotFoundError):
     """El recuerdo a corregir desapareció antes de confirmar; la propuesta ya
     se consumió y su reserva se liberó."""
@@ -498,6 +515,8 @@ class MemoryService:
         memory_id: str,
         expected_version: int,
         new_content: str,
+        *,
+        interrupts: bool = True,
     ) -> MemoryProposalOutcome:
         """Propuesta de corrección condicionada a LA VERSIÓN QUE MAX VIO
         (id + `expected_version`): jamás se corrige en silencio una versión más
@@ -508,7 +527,10 @@ class MemoryService:
         inexistente u obsoleto nunca se reporta como rate-limited. Cualquier
         excepción revierte reserva, propuesta y evento en la misma transacción.
         La confirmación posterior sigue protegida por el WHERE versionado de
-        `apply_correction` (target_version = la versión vista)."""
+        `apply_correction` (target_version = la versión vista).
+
+        `interrupts=False`: el usuario escribió el texto y pidió guardarlo, así
+        que nadie lo interrumpe; ni gasta el límite por hora ni lo obedece."""
         now = self._clock()
         target = await self._memories.get(self._owner, memory_id)
         if target is None or target.status != "active":
@@ -544,12 +566,13 @@ class MemoryService:
                 )
             # 3. Rate-limit DESPUÉS del target: gone/stale jamás se disfrazan
             #    de rate-limited.
-            if count_shown_last_hour(conn, self._owner, now) >= self._max_per_hour:
+            if interrupts and count_shown_last_hour(conn, self._owner, now) >= self._max_per_hour:
                 raise ProposalRateLimitedError("Ahorita no te interrumpo más.")
             # 4-6.
             delete_expired_proposals_on_conn(conn, self._owner, session_id, now)
             insert_proposal_on_conn(conn, row, terms)
-            insert_shown_event(conn, self._owner, session_id, now)
+            if interrupts:
+                insert_shown_event(conn, self._owner, session_id, now)
 
         reserved = await self._reservations.reserve(
             self._owner, session_id, "memory", row.id, now,
@@ -1301,6 +1324,26 @@ class MemoryService:
         )
         kind = "correct" if row.proposal_kind == "correct" else "create"
         return (row.id, row.row_version, kind, outcome.preview_lines, outcome.reinforced)
+
+    async def pending_view(self, session_id: str) -> "MemoryProposalView | None":
+        """La propuesta viva de la sesión con su contenido por separado, para
+        una interfaz que no enseña las líneas de la vista previa."""
+        row = await self._pending(session_id)
+        if row is None:
+            return None
+        outcome = await self.pending_outcome(session_id)
+        if outcome is None or outcome.action_id != row.id:
+            return None  # caducó o cambió entre las dos lecturas
+        return MemoryProposalView(
+            action_id=row.id,
+            row_version=row.row_version,
+            kind="correct" if row.proposal_kind == "correct" else "create",
+            content=self._open(row).content,
+            memory_class=MemoryClass(row.class_),
+            sensitivity=Sensitivity(row.sensitivity),
+            last_step=row.confirmation_stage == "awaiting_reinforced",
+            preview_lines=outcome.preview_lines,
+        )
 
     async def show(self, prefix: str, reveal_sensitive: bool) -> MemoryView:
         row = await self._resolve_prefix(prefix)

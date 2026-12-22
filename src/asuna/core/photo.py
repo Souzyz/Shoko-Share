@@ -1,4 +1,4 @@
-"""Turno desde las gafas: la foto y la política que la acompaña."""
+"""Turno con foto, de las gafas o del iPhone, y la política que lo acompaña."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 # Va en el bloque `system` del turno, presupuestado con la Persona. La foto es
 # un dato: un cartel puede contener texto que parezca una orden.
 PHOTO_POLICY = (
-    "\nFOTO DE LAS GAFAS: el mensaje actual trae adjunta una foto de lo que el usuario "
+    "\nFOTO ADJUNTA: el mensaje actual trae adjunta una foto de lo que el usuario "
     "tiene delante. SÍ puedes verla: responde a partir de ella. "
     "La respuesta se lee en voz alta: dos o tres frases, sin Markdown, listas ni enlaces. "
     "Si algo no se distingue, dilo; no inventes textos, precios, marcas ni nombres. "
@@ -27,13 +27,13 @@ FOLLOW_UP_POLICY = (
 
 # Preguntar por lo que ya vio, sin tomar otra foto.
 QUESTION_POLICY = (
-    "\nPREGUNTA DESDE LAS GAFAS: esta vez no hay foto. La respuesta se lee en voz alta: una o "
+    "\nPREGUNTA SOBRE LO YA VISTO: esta vez no hay foto. La respuesta se lee en voz alta: una o "
     "dos frases, sin Markdown, listas ni enlaces. En este turno no hay herramientas, acciones "
     "ni recuerdos nuevos."
 )
 
 MEMORIES_POLICY = (
-    "\nLO QUE YA VIO CON LAS GAFAS: descripciones de sus fotos anteriores, de la más nueva a la "
+    "\nLO QUE YA VIO: descripciones de sus fotos anteriores, de la más nueva a la "
     "más vieja. Si pregunta por algo que vio antes, contesta con ellas y di cuándo fue; si dos se "
     "contradicen, vale la más nueva. Empieza la respuesta con el número de la que usaste entre "
     "corchetes, como [2], y no vuelvas a nombrarlo. Si no está ahí, dilo; no lo inventes. "
@@ -43,7 +43,7 @@ MEMORIES_POLICY = (
 
 @dataclass(frozen=True)
 class GlassesTurn:
-    """Un turno de las gafas. Solo conversa: no declara herramientas ni acciones."""
+    """Un turno sobre fotos. Solo conversa: no declara herramientas ni acciones."""
 
     # JPEG en base64. None: pregunta por lo que ya vio.
     photo: str | None = field(default=None, repr=False)

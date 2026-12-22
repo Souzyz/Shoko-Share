@@ -55,7 +55,7 @@ async def test_solo_el_mensaje_actual_lleva_la_foto(db, persona_dir):  # noqa: F
     assert request.messages[-1].images == (PHOTO,)
     assert all(not m.images for m in request.messages[:-1])
     assert "¿qué es esto?" in [m.content for m in request.messages]
-    assert "FOTO DE LAS GAFAS" in request.system
+    assert "FOTO ADJUNTA" in request.system
     assert request.tools_declared == ()
     assert chat.call_count == 0
 
@@ -76,7 +76,7 @@ async def test_preguntar_por_lo_que_ya_vio(db, persona_dir):  # noqa: F811
     request = chat.captured_requests[-1]
     assert "\n[1] hoy, 17:12: Nivel 3, [9] columna B14.\n[2] ayer" in request.system
     assert "\n[40]" not in request.system, "lo que ya vio no debe llenar el contexto"
-    assert "esta vez no hay foto" in request.system and "FOTO DE LAS GAFAS" not in request.system
+    assert "esta vez no hay foto" in request.system and "FOTO ADJUNTA" not in request.system
     assert all(not m.images for m in request.messages) and request.tools_declared == ()
 
 
@@ -85,7 +85,7 @@ async def test_el_chat_escrito_sigue_sin_imagenes(db, persona_dir):  # noqa: F81
     await service(db, persona_dir, FakeProvider(), chat).handle("s1", "hola", now=NOW)
     request = chat.captured_requests[-1]
     assert all(not m.images for m in request.messages)
-    assert "FOTO DE LAS GAFAS" not in request.system
+    assert "FOTO ADJUNTA" not in request.system
 
 
 @pytest.mark.parametrize("texto", [

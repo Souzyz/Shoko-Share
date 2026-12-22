@@ -156,6 +156,10 @@ _REJECT = frozenset(
     {"no", "cancela", "cancelalo", "olvidalo", "descartalo", "mejor no", "nada"}
 )
 
+# Encabezado de una propuesta que nace del modelo. La app lo quita, porque
+# enseña la propuesta en una tarjeta aparte.
+SUGGESTION_HEAD = "Por cierto, ¿quieres que recuerde esto?"
+
 _ALL_SENSITIVITIES = (
     Sensitivity.EVERYDAY,
     Sensitivity.PERSONAL,
@@ -403,6 +407,17 @@ class MemoryCapability:
         tokens = normalize_token_text(text).split()
         return self._matches(tokens, _CONFIRM)
 
+    async def release_unanswered(self, session_id: str, text: str) -> bool:
+        """True si había una propuesta de recuerdo, `text` no la contesta y se
+        retiró. Sin exclusión: seguir hablando de otra cosa no es un no."""
+        tokens = normalize_token_text(text).split()
+        if self._matches(tokens, _CONFIRM) or self._matches(tokens, _REJECT):
+            return False
+        if await self._service.pending_outcome(session_id) is None:
+            return False
+        await self._service.cancel(session_id)
+        return True
+
     async def has_replay(self, session_id: str) -> bool:
         """True si un confirm reciente es reproducible (ledger vigente, sin
         propuesta viva)."""
@@ -588,7 +603,7 @@ class MemoryCapability:
             # ocurre (no se muestra ni persiste la sugerencia).
             return None
         lines = list(outcome.preview_lines)
-        lines.insert(0, "Por cierto, ¿quieres que recuerde esto?")
+        lines.insert(0, SUGGESTION_HEAD)
         lines.append("(sí / no)")
         return "\n".join(lines)
 

@@ -79,6 +79,7 @@ from asuna.documents.models import (
     PdfError, PdfSelection, select_excerpts, with_pdf_sources, PDF_FOOTER, document_scope_text,
     explicit_web_with_document,
 )
+from asuna.core.phone import PhoneTurn
 from asuna.core.photo import GlassesTurn
 from asuna.core.presence.copy import (
     SIN_COPY,
@@ -756,6 +757,7 @@ class ConversationService:
         on_progress: Progress | None = None,
         study_selection: tuple[str, int] | None = None,
         study_task: StudyKind | None = None,
+        phone: PhoneTurn | None = None,
     ) -> ConversationReply:
         # 1. Validación temprana: nada de esto toca proveedor, cargos ni
         # sesión.
@@ -784,7 +786,7 @@ class ConversationService:
         turno = self._presencia.preparar(cleaned_text, moment)
         try:
             reply = await self._despachar(session_id, cleaned_text, moment, turno, on_speech, on_progress,
-                                         study_selection=study_selection, study_task=study_task)
+                                         study_selection=study_selection, study_task=study_task, phone=phone)
         except BaseException:
             cancel_speech(on_speech)
             raise
@@ -891,6 +893,7 @@ class ConversationService:
         on_progress: Progress | None = None,
         *, study_selection: tuple[str, int] | None = None,
         study_task: StudyKind | None = None,
+        phone: PhoneTurn | None = None,
     ) -> ConversationReply:
         """Flujo del turno tras la validación: capacidades deterministas,
         ScopeGuard y, si procede, el proveedor. Nunca toca la presencia
@@ -949,6 +952,11 @@ class ConversationService:
                     type(error).__name__,
                 )
                 mem_pending = False
+            if mem_pending and phone is not None:
+                # En la app la propuesta es una tarjeta con botones: seguir
+                # platicando sin tocarla no es un no, y no debe repetirla.
+                mem_pending = not await self._memories.release_unanswered(
+                    session_id, cleaned_text)
             if mem_pending:
                 return await self._memory_capability_reply(
                     session_id, cleaned_text, moment,
@@ -1203,6 +1211,7 @@ class ConversationService:
                 document=document,
                 study_selection=study_selection,
                 study_task=study_task,
+                phone=phone,
             )
 
     async def _hands_reply(
@@ -1595,6 +1604,7 @@ class ConversationService:
         study_selection: tuple[str, int] | None = None,
         study_task: StudyKind | None = None,
         glasses: GlassesTurn | None = None,
+        phone: PhoneTurn | None = None,
     ) -> ConversationReply:
         persona = self._persona_loader.load()
         persona_block = persona.system_block()
@@ -1602,6 +1612,8 @@ class ConversationService:
         if glasses is not None:
             # Un cuarto del contexto para lo que ya vio; el resto es de la plática.
             persona_block += glasses.policy(self._max_total // 4)
+        if phone is not None:
+            persona_block += phone.policy
         local_sources = web_request is not None and self._research_gateway.provider_name == "local"
         if local_sources:
             # This instruction is budgeted with the system, and only reaches
@@ -1747,7 +1759,7 @@ class ConversationService:
         # pueden afirmar cosas distintas.
         politica_sugerencias = (
             self._memories is not None and self._suggest_memory_tool and web_result is None and pdf_result is None
-            and glasses is None
+            and glasses is None and (phone is None or phone.suggest_memory)
         )
         # M2-E: `suggest_link` es SUBORDINADA. Requiere que se declare la de
         # recuerdos (misma política de herramientas), su propio interruptor y
@@ -1897,7 +1909,8 @@ class ConversationService:
             self._session.validate_turn_text(lookup.query or " ".join(lookup.urls))
             result = await self._handle_locked(session_id, cleaned_text, moment, turno, on_speech,
                 web_request=lookup, on_progress=on_progress,
-                web_context_revision=estado.revision if estado is not None else None)
+                web_context_revision=estado.revision if estado is not None else None,
+                phone=phone)
             return result.model_copy(update={
                 "usage": UsageMetadata(**{name: getattr(response.usage, name) + getattr(result.usage, name)
                                          for name in UsageMetadata.model_fields}),

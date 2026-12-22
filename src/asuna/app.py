@@ -340,6 +340,7 @@ async def build_app(
     provider: LLMProvider | None = None,
     master_key: MasterKey | None = None,
     budget_clock: Callable[[], datetime] | None = None,
+    for_phone: bool = False,
 ) -> AppContext:
     """Compone la aplicación completa. `provider` es inyectable para pruebas.
     `master_key` FIJA la clave maestra del arranque: memoria y recordatorios la
@@ -349,7 +350,10 @@ async def build_app(
     `budget_clock` inyecta el reloj EXCLUSIVAMENTE del `BudgetService` (para
     pruebas de presupuesto deterministas, sin depender del calendario real).
     En producción es None y el presupuesto usa UTC real. NO es un reloj
-    global de la aplicación: ningún otro componente lo recibe."""
+    global de la aplicación: ningún otro componente lo recibe.
+
+    `for_phone` compone el servicio del iPhone: sin Manos, porque la PC no está
+    ahí, y sin crear recordatorios, porque el aviso no llegaría al teléfono."""
     db = Database(settings.paths.db_file)
     active_provider: LLMProvider | None = None
     research_provider: LLMProvider | None = None
@@ -509,8 +513,9 @@ async def build_app(
                 and isinstance(active_provider, OpenAIProvider)):
             image_gateway = LLMGateway(active_provider.for_images(), budget=budget, cost_calculator=calculator,
                                        default_timeout_s=default_timeout_s)
-        hands_pair = build_hands(settings, db, document_key, gateway=gateway, provider=active_provider,
-                                 reservations=ProposalReservationsRepo(db), budget=budget, image_gateway=image_gateway)
+        hands_pair = None if for_phone else build_hands(
+            settings, db, document_key, gateway=gateway, provider=active_provider,
+            reservations=ProposalReservationsRepo(db), budget=budget, image_gateway=image_gateway)
         hands_service = hands_pair[0] if hands_pair else None
         if hands_service is not None:
             try:
@@ -566,7 +571,7 @@ async def build_app(
             scope_guard=scope_guard,
             # Capacidad de recordatorios: None sin clave maestra (la
             # plantilla del ScopeGuard se conserva).
-            reminders=reminder_stack.capability if reminder_stack else None,
+            reminders=reminder_stack.capability if reminder_stack and not for_phone else None,
             # Capacidad de memoria: None sin clave maestra (las intenciones
             # de memoria caen a conversación normal).
             memories=memory_stack.capability if memory_stack else None,

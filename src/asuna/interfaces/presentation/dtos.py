@@ -326,6 +326,8 @@ class MemoryRowDTO(BaseModel):
     protegido: bool
     fecha_iso: str
     revision_line: str | None = None
+    # Clase del recuerdo (`preference`, `person`…): metadato sin contenido.
+    clase: str = ""
 
 
 class MemoryGroupDTO(BaseModel):
@@ -487,6 +489,22 @@ class ConfirmCardDTO(BaseModel):
 
     def __str__(self) -> str:
         return self.__repr__()
+
+
+class MemoryProposalDTO(BaseModel):
+    """Propuesta de recuerdo para una interfaz con tarjeta propia (la app del
+    iPhone): el contenido va aparte y `lineas` permite quitar del texto de la
+    respuesta la vista previa que ya enseña la tarjeta. Repr sin contenido."""
+
+    model_config = ConfigDict(frozen=True)
+
+    ref: PendingActionRef
+    contenido: str = Field(repr=False)
+    clase: str
+    sensibilidad: str
+    # Ya hubo un sí a un dato sensible y falta el segundo.
+    ultimo_paso: bool = False
+    lineas: tuple[str, ...] = Field(default=(), repr=False)
 
 
 class MemoryCorrectionResult(BaseModel):

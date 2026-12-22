@@ -1,0 +1,272 @@
+"""La app del iPhone: platicar con Shoko y gobernar sus recuerdos, de punta a
+punta con la composición real y un proveedor falso."""
+
+from __future__ import annotations
+
+import base64
+import uuid
+from contextlib import asynccontextmanager
+
+import httpx
+import pytest
+from cryptography.fernet import Fernet
+
+from asuna.app import build_app
+from asuna.config.settings import AsunaSettings
+from asuna.core.memory.models import MemoryClass
+from asuna.interfaces.api.glasses import CAPTURES_PATH, HEALTH_PATH, create_glasses_app
+from asuna.interfaces.api.shoko import (
+    CORRECT_PATH, FORGET_PATH, MEMORIES_PATH, MESSAGES_PATH, PROPOSALS_PATH, SHOW_PATH,
+    add_shoko_routes, split_proposal,
+)
+from asuna.interfaces.presentation.facade import PresentationFacade
+from asuna.llm.models import LLMResponse, ToolCallRequest, UsageMetadata
+from asuna.llm.providers.base import LLMConnectionError
+from asuna.llm.providers.fake import FakeProvider
+from asuna.security.secrets import MasterKey
+from test_conversation import persona_dir  # noqa: F401
+from test_presentation_facade import save
+
+TOKEN = "k" * 43
+
+
+class Telefono:
+    """Lo que hace la app, con nombres cortos."""
+
+    def __init__(self, http: httpx.AsyncClient, app, provider: FakeProvider) -> None:
+        self.http, self.app, self.provider = http, app, provider
+
+    async def dice(self, text: str, **extra) -> dict:
+        response = await self.http.post(
+            MESSAGES_PATH, json={"message_id": str(uuid.uuid4()), "text": text, **extra})
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    async def decide(self, card: dict, accept: bool = True) -> httpx.Response:
+        return await self.http.post(PROPOSALS_PATH, json={
+            "id": card["id"], "version": card["version"], "accept": accept})
+
+    async def recuerdos(self) -> list[dict]:
+        return (await self.http.get(MEMORIES_PATH)).json()["memories"]
+
+
+@pytest.fixture
+def telefono(tmp_path, persona_dir):  # noqa: F811
+    @asynccontextmanager
+    async def abrir(*script, key: bool = True):
+        provider = FakeProvider(script=list(script) or None, capture_requests=True)
+        settings = AsunaSettings(
+            _env_file=None, llm={"provider": "fake"},
+            paths={"data_dir": tmp_path / "data", "persona_dir": persona_dir},
+            memory_functional={"semantic_enabled": False}, glasses={"token": TOKEN})
+        app = await build_app(
+            settings, provider=provider, for_phone=True,
+            master_key=MasterKey(Fernet.generate_key()) if key else None)
+        service = create_glasses_app(app.conversation, settings.glasses)
+        add_shoko_routes(
+            service, app.conversation, PresentationFacade.from_app(app),
+            settings.glasses.session_id, memories=app.memory_service is not None)
+        try:
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=service), base_url="http://shoko",
+                headers={"Authorization": f"Bearer {TOKEN}"},
+            ) as http:
+                yield Telefono(http, app, provider)
+        finally:
+            await app.close()
+    return abrir
+
+
+async def test_la_platica_sigue_y_comparte_hilo_con_las_gafas(telefono):
+    async with telefono("Hola a ti.", "Era una monstera.") as t:
+        assert (await t.dice("hola"))["text"] == "Hola a ti."
+        reply = await t.dice("¿y la planta?")
+        assert reply["status"] == "ok" and reply["mood"] == {"mode": "calma", "level": 0}
+        assert "proposal" not in reply
+        enviados = [m.content for m in t.provider.captured_requests[-1].messages]
+        assert "hola" in enviados and "Hola a ti." in enviados
+        assert t.app.settings.glasses.session_id == "gafas"
+
+
+async def test_solo_en_voz_se_pide_una_respuesta_corta(telefono):
+    async with telefono("Uno.", "Dos.") as t:
+        await t.dice("hola")
+        await t.dice("hola", spoken=True)
+        assert ["EN VOZ ALTA" in r.system for r in t.provider.captured_requests] == [False, True]
+
+
+async def test_reintentar_no_vuelve_a_preguntar(telefono):
+    async with telefono("Una sola vez.") as t:
+        mensaje = {"message_id": str(uuid.uuid4()), "text": "hola"}
+        primera = await t.http.post(MESSAGES_PATH, json=mensaje)
+        assert (await t.http.post(MESSAGES_PATH, json=mensaje)).json() == primera.json()
+        assert t.provider.call_count == 1
+        otra = await t.http.post(MESSAGES_PATH, json={**mensaje, "text": "otra"})
+        assert otra.status_code == 409
+
+
+async def test_un_fallo_se_puede_reintentar(telefono):
+    async with telefono(LLMConnectionError("x"), "Dime.") as t:
+        mensaje = {"message_id": str(uuid.uuid4()), "text": "hola"}
+        fallo = await t.http.post(MESSAGES_PATH, json=mensaje)
+        assert fallo.status_code == 502 and fallo.json()["text"]
+        assert (await t.http.post(MESSAGES_PATH, json=mensaje)).json()["text"] == "Dime."
+
+
+async def test_guardar_un_recuerdo_desde_la_tarjeta(telefono):
+    async with telefono() as t:
+        reply = await t.dice("recuerda que me gusta el té sin azúcar")
+        card = reply["proposal"]
+        assert "té sin azúcar" in card["text"] and card["kind"] == "create"
+        assert reply["text"] == "", "la tarjeta ya lo dice"
+        assert await t.recuerdos() == [], "sin el sí no se guarda nada"
+        assert (await t.decide(card)).json()["status"] == "ok"
+        assert (await t.decide(card)).json()["status"] == "ok", "un reintento no falla"
+        [guardado] = await t.recuerdos()
+        assert guardado["text"] == card["text"] and guardado["class"] == "preference"
+
+
+async def test_ahora_no(telefono):
+    async with telefono() as t:
+        card = (await t.dice("recuerda que me gusta el té"))["proposal"]
+        for _ in range(2):
+            assert (await t.decide(card, accept=False)).status_code == 200
+        assert await t.recuerdos() == []
+        assert (await t.decide(card)).status_code == 409
+
+
+async def test_contestar_en_voz_tambien_vale(telefono):
+    async with telefono() as t:
+        await t.dice("recuerda que me gusta el té")
+        reply = await t.dice("sí")
+        assert "proposal" not in reply and "recuerdo" in reply["text"]
+        assert len(await t.recuerdos()) == 1
+
+
+async def test_seguir_platicando_retira_la_propuesta_sin_repetirla(telefono):
+    async with telefono("Está nublado.") as t:
+        await t.dice("recuerda que me gusta el té")
+        reply = await t.dice("¿cómo está el clima hoy?")
+        assert reply["text"] == "Está nublado." and "proposal" not in reply
+        # No contó como un no: se puede volver a proponer.
+        assert "proposal" in await t.dice("recuerda que me gusta el té")
+
+
+def con_sugerencia(text: str, contenido: str) -> LLMResponse:
+    return LLMResponse(
+        text=text, provider="fake", latency_ms=0,
+        usage=UsageMetadata(input_tokens=0, output_tokens=0),
+        tool_calls=(ToolCallRequest(tool_name="suggest_memory", params={"content": contenido}),))
+
+
+async def test_lo_que_propone_shoko_va_en_la_tarjeta_y_se_puede_apagar(telefono):
+    async with telefono(
+        con_sugerencia("Qué rico.", "Me gusta el café de olla"), "Qué rico."
+    ) as t:
+        reply = await t.dice("me gusta el café de olla")
+        assert reply["text"] == "Qué rico."
+        assert reply["proposal"]["text"] == "Me gusta el café de olla"
+        await t.decide(reply["proposal"], accept=False)
+        await t.dice("me gusta el pan dulce", suggest_memory=False)
+        declaradas = [[h.name for h in r.tools_declared] for r in t.provider.captured_requests]
+        assert "suggest_memory" in declaradas[0] and "suggest_memory" not in declaradas[1]
+
+
+async def test_corregir_y_olvidar(telefono):
+    async with telefono() as t:
+        await save(t.app.memory_service, "s", "me gusta el té", MemoryClass.PREFERENCE)
+        [uno] = await t.recuerdos()
+        ref = {"id": uno["id"], "version": uno["version"]}
+        cambio = await t.http.post(CORRECT_PATH, json={**ref, "text": "me gusta el té verde"})
+        assert cambio.json()["status"] == "ok"
+        [dos] = await t.recuerdos()
+        assert dos["text"] == "me gusta el té verde"
+        viejo = await t.http.post(CORRECT_PATH, json={**ref, "text": "otra cosa"})
+        assert viejo.status_code in (404, 409) and viejo.json()["text"]
+        ref = {"id": dos["id"], "version": dos["version"]}
+        for _ in range(2):
+            assert (await t.http.post(FORGET_PATH, json=ref)).status_code == 200
+        assert await t.recuerdos() == []
+
+
+async def test_corregir_no_gasta_las_propuestas_de_shoko(telefono):
+    async with telefono() as t:
+        await save(t.app.memory_service, "s", "me gusta el té", MemoryClass.PREFERENCE)
+        for texto in ("me gusta el té verde", "me gusta el té negro", "me gusta el té blanco"):
+            [actual] = await t.recuerdos()
+            cambio = await t.http.post(CORRECT_PATH, json={
+                "id": actual["id"], "version": actual["version"], "text": texto})
+            assert cambio.status_code == 200, cambio.text
+        assert "proposal" in await t.dice("recuerda que juego ajedrez")
+
+
+async def test_lo_privado_va_velado_hasta_pedirlo(telefono):
+    async with telefono() as t:
+        largo = "me gusta " + "el té " * 30
+        await save(t.app.memory_service, "s", largo.strip(), MemoryClass.PREFERENCE)
+        await save(t.app.memory_service, "s", "tomo medicina para la presión",
+                   MemoryClass.LIFE_CONTEXT)
+        lista = await t.recuerdos()
+        assert {r["text"] for r in lista} == {largo.strip(), None}
+        [privado] = [r for r in lista if r["text"] is None]
+        ref = {"id": privado["id"], "version": privado["version"]}
+        visto = (await t.http.post(SHOW_PATH, json=ref)).json()
+        if visto["status"] == "confirmar":
+            visto = (await t.http.post(SHOW_PATH, json={**ref, "sure": True})).json()
+        assert visto == {"status": "ok", "text": "tomo medicina para la presión"}
+
+
+async def test_un_dato_muy_personal_pide_dos_veces(telefono):
+    async with telefono() as t:
+        card = (await t.dice("recuerda que tomo medicina para la presión"))["proposal"]
+        assert card["sensitive"] and not card["last_step"]
+        primera = (await t.decide(card)).json()
+        assert primera["status"] == "confirmar" and primera["proposal"]["last_step"]
+        assert await t.recuerdos() == []
+        assert (await t.decide(primera["proposal"])).json()["status"] == "ok"
+        [guardado] = await t.recuerdos()
+        ref = {"id": guardado["id"], "version": guardado["version"],
+               "text": "tomo medicina para dormir"}
+        assert (await t.http.post(CORRECT_PATH, json=ref)).json()["status"] == "confirmar"
+        assert (await t.http.post(CORRECT_PATH, json={**ref, "sure": True})).json()["status"] == "ok"
+
+
+async def test_pedir_un_aviso_dice_la_verdad(telefono):
+    async with telefono() as t:
+        reply = await t.dice("recuérdame comprar leche mañana a las 9")
+        assert "no quedó guardado" in reply["text"] and "proposal" not in reply
+        assert t.provider.call_count == 0
+
+
+async def test_sin_clave_maestra_el_chat_sigue(telefono):
+    async with telefono("Aquí estoy.", key=False) as t:
+        estado = (await t.http.get(HEALTH_PATH)).json()
+        assert estado["chat"] and not estado["memories"]
+        assert (await t.dice("hola"))["text"] == "Aquí estoy."
+        assert (await t.http.get(MEMORIES_PATH)).status_code == 503
+
+
+@pytest.mark.parametrize("path", [
+    MESSAGES_PATH, PROPOSALS_PATH, SHOW_PATH, CORRECT_PATH, FORGET_PATH])
+async def test_sin_clave_o_mal_formado(telefono, path):
+    async with telefono() as t:
+        assert (await t.http.post(path, json={}, headers={
+            "Authorization": "Bearer x"})).status_code == 401
+        malo = await t.http.post(path, json={"text": "PRIVADO"})
+        assert malo.status_code == 422 and "PRIVADO" not in malo.text
+
+
+async def test_una_foto_de_las_gafas_se_sigue_platicando(telefono):
+    async with telefono("Es una monstera.", "Agua cada semana.") as t:
+        foto = base64.b64encode(b"\xff\xd8\xff\xe0" + b"x" * 200).decode()
+        await t.http.post(CAPTURES_PATH, json={"capture_id": str(uuid.uuid4()), "photo": foto})
+        await t.dice("¿cuánta agua necesita?")
+        assert "Es una monstera." in [
+            m.content for m in t.provider.captured_requests[-1].messages]
+
+
+def test_quitar_la_vista_previa():
+    assert split_proposal("Hola.\n\nOperación: x\nContenido: y\n(sí)",
+                          ("Operación: x", "Contenido: y")) == "Hola."
+    assert split_proposal("Hola.", ("Operación: x",)) == "Hola."
+    assert split_proposal("Hola.", ()) == "Hola."

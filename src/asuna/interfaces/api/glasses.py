@@ -2,7 +2,7 @@
 que leerá en voz alta.
 
 Reglas:
-- Solo conversa. Todo entra por `ConversationService.handle_photo` o
+- Una foto solo conversa. Todo entra por `ConversationService.handle_photo` o
   `handle_memories`, que no llegan a Manos, recordatorios ni propuestas de memoria.
 - La clave se comprueba ANTES de leer el cuerpo, y el cuerpo tiene tope.
 - Toda respuesta tiene la misma forma y un `text` que se puede decir en voz
@@ -24,12 +24,14 @@ import re
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
-from typing import Literal
+from typing import Literal, TypeVar
 from uuid import UUID
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+from pydantic import (
+    BaseModel, ConfigDict, Field, SecretStr, ValidationError, model_validator,
+)
 
 from asuna.config.glasses import GlassesSettings
 from asuna.core.conversation import (
@@ -48,6 +50,8 @@ from asuna.llm.providers.base import (
 from asuna.storage.timefmt import utc_now
 
 logger = logging.getLogger(__name__)
+
+T = TypeVar("T")
 
 CAPTURES_PATH = "/v1/gafas/capturas"
 QUESTIONS_PATH = "/v1/gafas/preguntas"
@@ -123,16 +127,41 @@ class Capture(BaseModel):
         return self.question if self.question is not None else PREGUNTAS[self.mode]
 
 
+class Door:
+    """Lo que comparten todas las rutas: la clave y el registro de reintentos."""
+
+    def __init__(self, token: SecretStr) -> None:
+        self._expected = b"Bearer " + token.get_secret_value().encode("ascii")
+        self.ledger = CaptureLedger()
+        # Lo que `/estado` anuncia además de las fotos; cada grupo de rutas añade lo suyo.
+        self.features: dict[str, bool] = {}
+
+    def authorize(self, request: Request) -> None:
+        received = request.headers.get("authorization", "").encode("latin-1", "replace")
+        if not hmac.compare_digest(received, self._expected):
+            raise GlassesError(401, "clave_invalida", "El teléfono no está emparejado.")
+
+    async def answer(
+        self, request: Request, work: Callable[[bytes], Awaitable[dict]],
+        limit: int = JSON_OVERHEAD_BYTES,
+    ) -> JSONResponse:
+        try:
+            self.authorize(request)
+            return JSONResponse(await work(await _read_capped(request, limit)))
+        except Exception as error:  # noqa: BLE001 - el teléfono siempre recibe algo que decir
+            return _failure(error)
+
+
 class CaptureLedger:
-    """Una captura, una llamada. Los fallos no se recuerdan: se reintentan."""
+    """Una petición, una llamada. Los fallos no se recuerdan: se reintentan."""
 
     def __init__(self, limit: int = MAX_REMEMBERED) -> None:
         self._limit = limit
         self._entries: OrderedDict[UUID, tuple[bytes, asyncio.Task]] = OrderedDict()
 
     async def run(
-        self, key: UUID, digest: bytes, work: Callable[[], Awaitable[ConversationReply]]
-    ) -> ConversationReply:
+        self, key: UUID, digest: bytes, work: Callable[[], Awaitable[T]]
+    ) -> T:
         entry = self._entries.get(key)
         if entry is not None and not hmac.compare_digest(entry[0], digest):
             raise GlassesError(409, "captura_repetida",
@@ -250,14 +279,14 @@ def _content(conversation: ConversationService, reply: ConversationReply, memori
     content = {
         "status": "ok" if reply.complete else "incompleta",
         "text": text,
-        "mood": _mood(conversation),
+        "mood": mood_of(conversation),
     }
     if memory is not None:
         content["memory"] = memory
     return content
 
 
-def _mood(conversation: ConversationService) -> dict[str, str | int]:
+def mood_of(conversation: ConversationService) -> dict[str, str | int]:
     """Cómo queda Shoko tras contestar; el teléfono lo pinta en su cara."""
     presence = conversation.leer_presencia(utc_now())
     return {"mode": presence.modo.value, "level": presence.intensidad}
@@ -278,9 +307,9 @@ def create_glasses_app(
     """`on_close` corre al apagar, dentro del ciclo de vida del servidor."""
     if settings.token is None:
         raise ValueError("El servicio de las gafas necesita una clave.")
-    expected = b"Bearer " + settings.token.get_secret_value().encode("ascii")
     max_body = settings.max_photo_bytes * 4 // 3 + JSON_OVERHEAD_BYTES
-    ledger = CaptureLedger()
+    door = Door(settings.token)
+    ledger = door.ledger
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
@@ -292,60 +321,51 @@ def create_glasses_app(
                 await on_close()
 
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
+    app.state.door = door
 
-    def authorize(request: Request) -> None:
-        received = request.headers.get("authorization", "").encode("latin-1", "replace")
-        if not hmac.compare_digest(received, expected):
-            raise GlassesError(401, "clave_invalida", "El teléfono no está emparejado.")
+    async def health(_: bytes) -> dict:
+        return {"status": "ok", "photos": conversation.photos_available, **door.features}
 
-    @app.get(HEALTH_PATH)
-    async def health(request: Request) -> JSONResponse:
-        try:
-            authorize(request)
-        except GlassesError as error:
-            return _error_response(error)
-        return JSONResponse({"status": "ok", "photos": conversation.photos_available})
-
-    @app.post(CAPTURES_PATH)
-    async def capture_photo(request: Request) -> JSONResponse:
-        try:
-            authorize(request)
-            body = await _read_capped(request, max_body)
-            capture = _parse_capture(body, settings.max_photo_bytes)
-            digest = hashlib.sha256(
-                f"{capture.mode}\0{capture.text}\0{capture.photo}".encode()).digest()
-            reply = await ledger.run(
-                capture.capture_id, digest,
-                lambda: conversation.handle_photo(
-                    settings.session_id, capture.text, capture.photo,
-                    asks_back=capture.follow_up,
-                    memories=tuple(m.line for m in capture.memories)),
-            )
-        except Exception as error:  # noqa: BLE001 - el teléfono siempre recibe algo que decir
-            return _failure(error)
+    async def capture_photo(body: bytes) -> dict:
+        capture = _parse_capture(body, settings.max_photo_bytes)
+        digest = hashlib.sha256(
+            f"{capture.mode}\0{capture.text}\0{capture.photo}".encode()).digest()
+        reply = await ledger.run(
+            capture.capture_id, digest,
+            lambda: conversation.handle_photo(
+                settings.session_id, capture.text, capture.photo,
+                asks_back=capture.follow_up,
+                memories=tuple(m.line for m in capture.memories)),
+        )
         content = _content(conversation, reply, len(capture.memories))
         content["capture_id"] = str(capture.capture_id)
         if capture.follow_up and reply.complete:
             content["text"], question = split_follow_up(content["text"])
             if question is not None:
                 content["follow_up"] = question
-        return JSONResponse(content)
+        return content
 
-    @app.post(QUESTIONS_PATH)
-    async def ask_memories(request: Request) -> JSONResponse:
-        try:
-            authorize(request)
-            body = await _read_capped(request, JSON_OVERHEAD_BYTES)
-            asked = _parse_question(body)
-            reply = await ledger.run(
-                asked.question_id, hashlib.sha256(body).digest(),
-                lambda: conversation.handle_memories(
-                    settings.session_id, asked.question, tuple(m.line for m in asked.memories)),
-            )
-        except Exception as error:  # noqa: BLE001 - el teléfono siempre recibe algo que decir
-            return _failure(error)
+    async def ask_memories(body: bytes) -> dict:
+        asked = _parse_question(body)
+        reply = await ledger.run(
+            asked.question_id, hashlib.sha256(body).digest(),
+            lambda: conversation.handle_memories(
+                settings.session_id, asked.question, tuple(m.line for m in asked.memories)),
+        )
         content = _content(conversation, reply, len(asked.memories))
         content["question_id"] = str(asked.question_id)
-        return JSONResponse(content)
+        return content
+
+    @app.get(HEALTH_PATH)
+    async def get_health(request: Request) -> JSONResponse:
+        return await door.answer(request, health)
+
+    @app.post(CAPTURES_PATH)
+    async def post_capture(request: Request) -> JSONResponse:
+        return await door.answer(request, capture_photo, max_body)
+
+    @app.post(QUESTIONS_PATH)
+    async def post_question(request: Request) -> JSONResponse:
+        return await door.answer(request, ask_memories)
 
     return app
