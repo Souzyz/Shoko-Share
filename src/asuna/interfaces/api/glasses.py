@@ -2,8 +2,8 @@
 que leerá en voz alta.
 
 Reglas:
-- Solo conversa. Todo entra por `ConversationService.handle_photo`, que no
-  llega a Manos, recordatorios ni propuestas de memoria.
+- Solo conversa. Todo entra por `ConversationService.handle_photo` o
+  `handle_memories`, que no llegan a Manos, recordatorios ni propuestas de memoria.
 - La clave se comprueba ANTES de leer el cuerpo, y el cuerpo tiene tope.
 - Toda respuesta tiene la misma forma y un `text` que se puede decir en voz
   alta, también los errores.
@@ -50,11 +50,13 @@ from asuna.storage.timefmt import utc_now
 logger = logging.getLogger(__name__)
 
 CAPTURES_PATH = "/v1/gafas/capturas"
+QUESTIONS_PATH = "/v1/gafas/preguntas"
 HEALTH_PATH = "/v1/gafas/estado"
 JPEG_MAGIC = b"\xff\xd8\xff"
 MAX_REMEMBERED = 50
-# Margen del JSON que rodea a la foto (pregunta, id y claves).
-JSON_OVERHEAD_BYTES = 20_000
+MAX_MEMORIES = 40
+# Margen del JSON que rodea a la foto (pregunta, id, claves y fotos anteriores).
+JSON_OVERHEAD_BYTES = 80_000
 
 PREGUNTAS = {
     "describir": "¿Qué estoy viendo? Dime lo más útil.",
@@ -72,6 +74,30 @@ class GlassesError(Exception):
         self.text = text
 
 
+class Memory(BaseModel):
+    """Una foto anterior: cuándo fue y qué se dijo de ella."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, hide_input_in_errors=True)
+
+    when: str = Field(min_length=1, max_length=60)
+    text: str = Field(min_length=1, max_length=300)
+
+    @property
+    def line(self) -> str:
+        return f"{self.when}: {self.text}"
+
+
+class MemoryQuestion(BaseModel):
+    """Una pregunta sobre lo que ya vio, sin foto nueva."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, hide_input_in_errors=True)
+
+    question_id: UUID
+    question: str = Field(min_length=1, max_length=1000)
+    # De la más nueva a la más vieja.
+    memories: tuple[Memory, ...] = Field(min_length=1, max_length=MAX_MEMORIES)
+
+
 class Capture(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, hide_input_in_errors=True)
 
@@ -82,6 +108,8 @@ class Capture(BaseModel):
     photo: str = Field(min_length=1, repr=False)
     # La app sabe recibir un sí o un no, así que la respuesta puede acabar en pregunta.
     follow_up: bool = False
+    # Lo que ya vio, por si pregunta por algo de antes. De lo más nuevo a lo más viejo.
+    memories: tuple[Memory, ...] = Field(default=(), max_length=MAX_MEMORIES)
 
     @model_validator(mode="after")
     def _pregunta_coherente(self) -> Capture:
@@ -147,6 +175,16 @@ async def _read_capped(request: Request, limit: int) -> bytes:
     return bytes(body)
 
 
+def _parse_question(body: bytes) -> MemoryQuestion:
+    try:
+        asked = MemoryQuestion.model_validate_json(body)
+    except ValidationError:
+        asked = None
+    if asked is None or not asked.question.strip():
+        raise GlassesError(422, "peticion_invalida", "No entendí lo que envió el teléfono.")
+    return asked
+
+
 def _parse_capture(body: bytes, max_photo_bytes: int) -> Capture:
     try:
         capture = Capture.model_validate_json(body)
@@ -197,10 +235,39 @@ def split_follow_up(text: str) -> tuple[str, str | None]:
     return (match[1], match[2]) if match else (text, None)
 
 
+def split_memory(text: str, count: int) -> tuple[str, int | None]:
+    """Quita el «[2]» del principio y dice a qué foto anterior apunta, desde 0."""
+    match = re.match(r"\s*\[(\d{1,3})\]\s*", text)
+    if match is None or match.end() == len(text):
+        return text, None
+    number = int(match[1])
+    return text[match.end():], number - 1 if 1 <= number <= count else None
+
+
+def _content(conversation: ConversationService, reply: ConversationReply, memories: int) -> dict:
+    # El modelo puede imitar un «[2]» de la plática anterior: se quita siempre.
+    text, memory = split_memory(reply.text, memories)
+    content = {
+        "status": "ok" if reply.complete else "incompleta",
+        "text": text,
+        "mood": _mood(conversation),
+    }
+    if memory is not None:
+        content["memory"] = memory
+    return content
+
+
 def _mood(conversation: ConversationService) -> dict[str, str | int]:
     """Cómo queda Shoko tras contestar; el teléfono lo pinta en su cara."""
     presence = conversation.leer_presencia(utc_now())
     return {"mode": presence.modo.value, "level": presence.intensidad}
+
+
+def _failure(error: Exception) -> JSONResponse:
+    spoken = _spoken_error(error)
+    if spoken.http_status >= 500:
+        logger.warning("Petición de las gafas fallida (%s).", type(error).__name__)
+    return _error_response(spoken)
 
 
 def create_glasses_app(
@@ -251,24 +318,34 @@ def create_glasses_app(
                 capture.capture_id, digest,
                 lambda: conversation.handle_photo(
                     settings.session_id, capture.text, capture.photo,
-                    asks_back=capture.follow_up),
+                    asks_back=capture.follow_up,
+                    memories=tuple(m.line for m in capture.memories)),
             )
         except Exception as error:  # noqa: BLE001 - el teléfono siempre recibe algo que decir
-            spoken = _spoken_error(error)
-            if spoken.http_status >= 500:
-                logger.warning("Captura de las gafas fallida (%s).", type(error).__name__)
-            return _error_response(spoken)
-        text, question = reply.text, None
+            return _failure(error)
+        content = _content(conversation, reply, len(capture.memories))
+        content["capture_id"] = str(capture.capture_id)
         if capture.follow_up and reply.complete:
-            text, question = split_follow_up(text)
-        content = {
-            "status": "ok" if reply.complete else "incompleta",
-            "text": text,
-            "capture_id": str(capture.capture_id),
-            "mood": _mood(conversation),
-        }
-        if question is not None:
-            content["follow_up"] = question
+            content["text"], question = split_follow_up(content["text"])
+            if question is not None:
+                content["follow_up"] = question
+        return JSONResponse(content)
+
+    @app.post(QUESTIONS_PATH)
+    async def ask_memories(request: Request) -> JSONResponse:
+        try:
+            authorize(request)
+            body = await _read_capped(request, JSON_OVERHEAD_BYTES)
+            asked = _parse_question(body)
+            reply = await ledger.run(
+                asked.question_id, hashlib.sha256(body).digest(),
+                lambda: conversation.handle_memories(
+                    settings.session_id, asked.question, tuple(m.line for m in asked.memories)),
+            )
+        except Exception as error:  # noqa: BLE001 - el teléfono siempre recibe algo que decir
+            return _failure(error)
+        content = _content(conversation, reply, len(asked.memories))
+        content["question_id"] = str(asked.question_id)
         return JSONResponse(content)
 
     return app

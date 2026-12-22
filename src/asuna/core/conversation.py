@@ -823,6 +823,7 @@ class ConversationService:
         now: datetime | None = None,
         *,
         asks_back: bool = False,
+        memories: tuple[str, ...] = (),
     ) -> ConversationReply:
         """Un turno con foto. SOLO conversa: a diferencia de `handle`, no
         pasa por Manos, recordatorios, propuestas de memoria, web ni
@@ -831,11 +832,29 @@ class ConversationService:
         (lectura), ScopeGuard, presupuesto y post-guard.
 
         La foto no se persiste: en la sesión queda la pregunta y la respuesta."""
+        if self._photo_gateway is None:
+            raise PhotoUnavailableError("El proveedor configurado no admite fotos.")
+        return await self._handle_glasses(
+            session_id, question, GlassesTurn(photo_base64, asks_back, memories), now)
+
+    async def handle_memories(
+        self,
+        session_id: str,
+        question: str,
+        memories: tuple[str, ...],
+        now: datetime | None = None,
+    ) -> ConversationReply:
+        """Una pregunta sobre lo que ya vio con las gafas, sin foto nueva. Tiene
+        los mismos límites que `handle_photo`."""
+        return await self._handle_glasses(
+            session_id, question, GlassesTurn(memories=memories), now)
+
+    async def _handle_glasses(
+        self, session_id: str, question: str, glasses: GlassesTurn, now: datetime | None
+    ) -> ConversationReply:
         self._validate_session_id(session_id)
         if now is not None and now.tzinfo is None:
             raise ConversationError("now debe tener zona horaria (UTC).")
-        if self._photo_gateway is None:
-            raise PhotoUnavailableError("El proveedor configurado no admite fotos.")
         moment = now if now is not None else utc_now()
         cleaned_text = self._session.validate_turn_text(question)
         turno = self._presencia.preparar(cleaned_text, moment)
@@ -858,8 +877,7 @@ class ConversationService:
                     scope_category=category, ruta=RutaLocal.GUARD_RECHAZO, turno=turno)
             else:
                 reply = await self._handle_locked(
-                    session_id, cleaned_text, moment, turno,
-                    glasses=GlassesTurn(photo_base64, asks_back))
+                    session_id, cleaned_text, moment, turno, glasses=glasses)
         await self._presencia.confirmar(turno, accion_confirmada=False)
         return reply
 
@@ -1582,7 +1600,8 @@ class ConversationService:
         persona_block = persona.system_block()
         idioma_respuesta = idioma_de_persona(persona.preferencias)
         if glasses is not None:
-            persona_block += glasses.policy
+            # Un cuarto del contexto para lo que ya vio; el resto es de la plática.
+            persona_block += glasses.policy(self._max_total // 4)
         local_sources = web_request is not None and self._research_gateway.provider_name == "local"
         if local_sources:
             # This instruction is budgeted with the system, and only reaches
@@ -1833,7 +1852,7 @@ class ConversationService:
             )
         )
 
-        if glasses is not None:
+        if glasses is not None and glasses.photo is not None:
             # El mensaje actual es siempre el último; solo él lleva la foto.
             messages[-1] = messages[-1].model_copy(update={"images": (glasses.photo,)})
             gateway = self._photo_gateway

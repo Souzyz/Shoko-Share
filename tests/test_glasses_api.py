@@ -19,10 +19,13 @@ from asuna.core.presence.models import PresenceSignal
 from asuna.interfaces.api.glasses import (
     CAPTURES_PATH,
     HEALTH_PATH,
+    MAX_MEMORIES,
+    QUESTIONS_PATH,
     PREGUNTAS,
     CaptureLedger,
     create_glasses_app,
     split_follow_up,
+    split_memory,
 )
 from asuna.interfaces.cli.main import main
 from asuna.llm.budget import BudgetExceededError
@@ -48,8 +51,8 @@ class Conversacion:
     def leer_presencia(self, now):
         return self.presence
 
-    async def handle_photo(self, session_id, question, photo, *, asks_back=False):
-        self.asks_back = asks_back
+    async def handle_photo(self, session_id, question, photo, *, asks_back=False, memories=()):
+        self.asks_back, self.memories = asks_back, memories
         self.calls.append((session_id, question, photo))
         await asyncio.sleep(self.delay)
         item = self.script.pop(0) if self.script else "Es una taza."
@@ -58,6 +61,10 @@ class Conversacion:
         return ConversationReply(
             session_id=session_id, text=item, provider="fake", latency_ms=0,
             usage=UsageMetadata(input_tokens=0, output_tokens=0))
+
+
+    async def handle_memories(self, session_id, question, memories):
+        return await self.handle_photo(session_id, question, "", memories=memories)
 
 
 def client(conversation, **settings) -> httpx.AsyncClient:
@@ -105,6 +112,56 @@ async def test_la_pregunta_final_va_aparte_solo_si_la_app_la_espera():
 ])
 def test_separar_la_pregunta(text, expected):
     assert split_follow_up(text) == expected
+
+
+RECUERDOS = [{"when": "hoy, 17:12", "text": "Nivel 3, columna B14."},
+             {"when": "ayer, 9:00", "text": "Menú del café."}]
+
+
+async def test_preguntar_por_lo_que_ya_vio():
+    shoko = Conversacion("[1] Hoy a las 5, en la columna B14.")
+    pregunta = {"question_id": str(uuid.uuid4()), "question": "¿Dónde estacioné?",
+                "memories": RECUERDOS}
+    async with client(shoko) as http:
+        primera = await http.post(QUESTIONS_PATH, json=pregunta)
+        repetida = await http.post(QUESTIONS_PATH, json=pregunta)
+        sin_clave = await http.post(
+            QUESTIONS_PATH, json=pregunta, headers={"Authorization": "Bearer x"})
+    assert primera.json() == repetida.json() == {
+        "status": "ok", "text": "Hoy a las 5, en la columna B14.", "memory": 0,
+        "question_id": pregunta["question_id"], "mood": {"mode": "calma", "level": 0}}
+    assert len(shoko.calls) == 1 and sin_clave.status_code == 401
+    assert shoko.memories == ("hoy, 17:12: Nivel 3, columna B14.", "ayer, 9:00: Menú del café.")
+
+
+@pytest.mark.parametrize("changes", [
+    {"question": " "}, {"memories": []}, {"memories": RECUERDOS * MAX_MEMORIES},
+    {"memories": [{"when": "hoy", "text": "a" * 301}]}, {"photo": "x"},
+])
+async def test_preguntas_invalidas(changes):
+    shoko = Conversacion()
+    async with client(shoko) as http:
+        response = await http.post(QUESTIONS_PATH, json={
+            "question_id": str(uuid.uuid4()), "question": "¿Qué?", "memories": RECUERDOS, **changes})
+    assert response.status_code == 422 and not shoko.calls
+
+
+async def test_una_foto_tambien_puede_llevar_recuerdos():
+    shoko = Conversacion("[2] Costaba 45 pesos, ayer. ¿Te leo el resto?")
+    async with client(shoko) as http:
+        reply = (await http.post(CAPTURES_PATH, json=body(
+            mode="preguntar", question="¿Cuánto costaba el café?", memories=RECUERDOS,
+            follow_up=True))).json()
+    assert (reply["text"], reply["memory"], reply["follow_up"]) == (
+        "Costaba 45 pesos, ayer.", 1, "¿Te leo el resto?")
+
+
+@pytest.mark.parametrize(("text", "expected"), [
+    ("[2] Ayer.", ("Ayer.", 1)), ("Ayer.", ("Ayer.", None)), ("[9] Ayer.", ("Ayer.", None)),
+    ("[0] No lo vi.", ("No lo vi.", None)), ("[1]", ("[1]", None)),
+])
+def test_quitar_el_numero_del_recuerdo(text, expected):
+    assert split_memory(text, 2) == expected
 
 
 async def test_la_respuesta_lleva_el_animo():

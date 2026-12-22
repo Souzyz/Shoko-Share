@@ -43,6 +43,11 @@ o no, que llega aparte en `follow_up`; el «sí» se manda como otra captura con
 foto. Reintentar con el mismo `capture_id` devuelve la misma respuesta sin volver a
 cobrarla.
 
+`/v1/gafas/preguntas` contesta sobre lo que ya se vio, sin foto nueva: recibe
+`question_id`, `question` y `memories`, una lista de `{"when", "text"}` de lo más nuevo
+a lo más viejo. Si la respuesta sale de una de ellas, `memory` dice cuál, contando desde
+0. Una captura en modo `preguntar` también puede llevar `memories`.
+
 **Con otro proveedor** (por ejemplo, un adaptador de Anthropic): basta con que
 declare `supports_images = True` y convierta `ChatMessage.images` al formato de
 su API. Son textos en base64; `image_media_type` (en `llm/models.py`) dice si
