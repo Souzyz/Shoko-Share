@@ -44,6 +44,7 @@ from asuna.llm.providers.base import (
     LLMRateLimitError,
     LLMTimeoutError,
 )
+from asuna.storage.timefmt import utc_now
 
 logger = logging.getLogger(__name__)
 
@@ -187,6 +188,12 @@ def _error_response(error: GlassesError) -> JSONResponse:
                         status_code=error.http_status, headers=headers)
 
 
+def _mood(conversation: ConversationService) -> dict[str, str | int]:
+    """Cómo queda Shoko tras contestar; el teléfono lo pinta en su cara."""
+    presence = conversation.leer_presencia(utc_now())
+    return {"mode": presence.modo.value, "level": presence.intensidad}
+
+
 def create_glasses_app(
     conversation: ConversationService,
     settings: GlassesSettings,
@@ -244,6 +251,7 @@ def create_glasses_app(
             "status": "ok" if reply.complete else "incompleta",
             "text": reply.text,
             "capture_id": str(capture.capture_id),
+            "mood": _mood(conversation),
         })
 
     return app

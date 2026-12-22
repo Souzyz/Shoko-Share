@@ -6,6 +6,7 @@ import asyncio
 import base64
 import logging
 import uuid
+from datetime import UTC, datetime
 
 import httpx
 import pytest
@@ -13,6 +14,8 @@ from pydantic import SecretStr, ValidationError
 
 from asuna.config.glasses import GlassesSettings
 from asuna.core.conversation import ConversationReply, PhotoUnavailableError
+from asuna.core.presence.engine import aplicar_senal, estado_inicial
+from asuna.core.presence.models import PresenceSignal
 from asuna.interfaces.api.glasses import (
     CAPTURES_PATH,
     HEALTH_PATH,
@@ -39,6 +42,10 @@ class Conversacion:
         self.script = list(script)
         self.delay = delay
         self.calls: list[tuple[str, str, str]] = []
+        self.presence = estado_inicial(datetime.now(UTC))
+
+    def leer_presencia(self, now):
+        return self.presence
 
     async def handle_photo(self, session_id, question, photo):
         self.calls.append((session_id, question, photo))
@@ -70,8 +77,18 @@ async def test_una_foto_devuelve_texto_para_leer():
         response = await http.post(CAPTURES_PATH, json=sent)
     assert response.status_code == 200
     assert response.json() == {
-        "status": "ok", "text": "Es una taza.", "capture_id": sent["capture_id"]}
+        "status": "ok", "text": "Es una taza.", "capture_id": sent["capture_id"],
+        "mood": {"mode": "calma", "level": 0}}
     assert shoko.calls == [("gafas", "¿Qué es?", sent["photo"])]
+
+
+async def test_la_respuesta_lleva_el_animo():
+    shoko = Conversacion()
+    shoko.presence = aplicar_senal(
+        shoko.presence, PresenceSignal.LOGRO, datetime.now(UTC))
+    async with client(shoko) as http:
+        response = await http.post(CAPTURES_PATH, json=body())
+    assert response.json()["mood"] == {"mode": "entusiasmo", "level": 1}
 
 
 @pytest.mark.parametrize("mode", ["describir", "leer"])
