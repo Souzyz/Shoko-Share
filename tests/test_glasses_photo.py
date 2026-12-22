@@ -60,6 +60,15 @@ async def test_solo_el_mensaje_actual_lleva_la_foto(db, persona_dir):  # noqa: F
     assert chat.call_count == 0
 
 
+async def test_contesta_sin_mencionar_la_foto(db, persona_dir):  # noqa: F811
+    eyes, chat = FakeProvider(capture_requests=True), FakeProvider(capture_requests=True)
+    conversation = service(db, persona_dir, eyes, chat)
+    await conversation.handle_photo("gafas", "¿qué es esto?", PHOTO, now=NOW)
+    await conversation.handle_memories("gafas", "¿dónde estacioné?", ("ayer: B14",), now=NOW)
+    for request in (eyes.captured_requests[-1], chat.captured_requests[-1]):
+        assert "no menciones la foto" in request.system
+
+
 async def test_solo_pregunta_de_vuelta_si_la_app_lo_admite(db, persona_dir):  # noqa: F811
     eyes = FakeProvider(capture_requests=True)
     conversation = service(db, persona_dir, eyes)
