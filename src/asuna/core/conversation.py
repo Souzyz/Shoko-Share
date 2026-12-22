@@ -79,7 +79,7 @@ from asuna.documents.models import (
     PdfError, PdfSelection, select_excerpts, with_pdf_sources, PDF_FOOTER, document_scope_text,
     explicit_web_with_document,
 )
-from asuna.core.photo import PHOTO_POLICY
+from asuna.core.photo import GlassesTurn
 from asuna.core.presence.copy import (
     SIN_COPY,
     componer_con_copy,
@@ -821,6 +821,8 @@ class ConversationService:
         question: str,
         photo_base64: str,
         now: datetime | None = None,
+        *,
+        asks_back: bool = False,
     ) -> ConversationReply:
         """Un turno con foto. SOLO conversa: a diferencia de `handle`, no
         pasa por Manos, recordatorios, propuestas de memoria, web ni
@@ -856,7 +858,8 @@ class ConversationService:
                     scope_category=category, ruta=RutaLocal.GUARD_RECHAZO, turno=turno)
             else:
                 reply = await self._handle_locked(
-                    session_id, cleaned_text, moment, turno, photo=photo_base64)
+                    session_id, cleaned_text, moment, turno,
+                    glasses=GlassesTurn(photo_base64, asks_back))
         await self._presencia.confirmar(turno, accion_confirmada=False)
         return reply
 
@@ -1573,13 +1576,13 @@ class ConversationService:
         document: PdfCollection | None = None,
         study_selection: tuple[str, int] | None = None,
         study_task: StudyKind | None = None,
-        photo: str | None = None,
+        glasses: GlassesTurn | None = None,
     ) -> ConversationReply:
         persona = self._persona_loader.load()
         persona_block = persona.system_block()
         idioma_respuesta = idioma_de_persona(persona.preferencias)
-        if photo is not None:
-            persona_block += PHOTO_POLICY
+        if glasses is not None:
+            persona_block += glasses.policy
         local_sources = web_request is not None and self._research_gateway.provider_name == "local"
         if local_sources:
             # This instruction is budgeted with the system, and only reaches
@@ -1599,7 +1602,7 @@ class ConversationService:
         task = StudyTask(kind=study_task, language=idioma_respuesta or "es") if study_task else None
         provider_text = instruction(task) if task is not None else cleaned_text
         app_flows = AppFlows()
-        if self._app_flows_provider is not None and photo is None:
+        if self._app_flows_provider is not None and glasses is None:
             try:
                 available = await self._app_flows_provider()
                 if isinstance(available, AppFlows):
@@ -1725,7 +1728,7 @@ class ConversationService:
         # pueden afirmar cosas distintas.
         politica_sugerencias = (
             self._memories is not None and self._suggest_memory_tool and web_result is None and pdf_result is None
-            and photo is None
+            and glasses is None
         )
         # M2-E: `suggest_link` es SUBORDINADA. Requiere que se declare la de
         # recuerdos (misma política de herramientas), su propio interruptor y
@@ -1750,11 +1753,11 @@ class ConversationService:
             ) if activa
         )
         screen_reference = (self._hands.screen_reference(session_id) if self._hands is not None
-                            and pdf_result is None and web_result is None and photo is None else None)
+                            and pdf_result is None and web_result is None and glasses is None else None)
         # Explicit/contextual requests keep the model's resolved query. The
         # automatic factual gate only offers the tool; its query is this
         # user's question, never terms taken from memories, screen or documents.
-        web_ready = (web_result is None and pdf_result is None and photo is None and self._web is not None
+        web_ready = (web_result is None and pdf_result is None and glasses is None and self._web is not None
                      and self._web.available and self._research_gateway.supports_tools)
         explicit_web = web_ready and lookup_candidate(cleaned_text, snapshot.turns, moment)
         automatic_web = (web_ready and not explicit_web and document is None
@@ -1787,14 +1790,14 @@ class ConversationService:
             capacidades_del_turno(
                 app_flows=app_flows, idioma_respuesta=idioma_respuesta,
                 # Un turno con foto no llega a esos flujos: no se anuncian.
-                recordatorios=self._reminders if photo is None else None,
-                memoria=self._memories if photo is None else None,
+                recordatorios=self._reminders if glasses is None else None,
+                memoria=self._memories if glasses is None else None,
                 herramientas_declaradas=tuple(t.name for t in tools),
                 avatar_integrado=self._avatar_integrado,
                 avatar_estado=avatar_state,
-                web_disponible=photo is None and self._web is not None and self._web.available,
+                web_disponible=glasses is None and self._web is not None and self._web.available,
                 fuentes_web=web_result is not None,
-                pdf_disponible=photo is None and self._documents is not None and self._documents_local,
+                pdf_disponible=glasses is None and self._documents is not None and self._documents_local,
                 fuentes_pdf=pdf_result is not None,
             )
         )
@@ -1830,9 +1833,9 @@ class ConversationService:
             )
         )
 
-        if photo is not None:
+        if glasses is not None:
             # El mensaje actual es siempre el último; solo él lleva la foto.
-            messages[-1] = messages[-1].model_copy(update={"images": (photo,)})
+            messages[-1] = messages[-1].model_copy(update={"images": (glasses.photo,)})
             gateway = self._photo_gateway
 
         usage_recorded = True

@@ -22,6 +22,7 @@ from asuna.interfaces.api.glasses import (
     PREGUNTAS,
     CaptureLedger,
     create_glasses_app,
+    split_follow_up,
 )
 from asuna.interfaces.cli.main import main
 from asuna.llm.budget import BudgetExceededError
@@ -47,7 +48,8 @@ class Conversacion:
     def leer_presencia(self, now):
         return self.presence
 
-    async def handle_photo(self, session_id, question, photo):
+    async def handle_photo(self, session_id, question, photo, *, asks_back=False):
+        self.asks_back = asks_back
         self.calls.append((session_id, question, photo))
         await asyncio.sleep(self.delay)
         item = self.script.pop(0) if self.script else "Es una taza."
@@ -80,6 +82,29 @@ async def test_una_foto_devuelve_texto_para_leer():
         "status": "ok", "text": "Es una taza.", "capture_id": sent["capture_id"],
         "mood": {"mode": "calma", "level": 0}}
     assert shoko.calls == [("gafas", "¿Qué es?", sent["photo"])]
+
+
+async def test_la_pregunta_final_va_aparte_solo_si_la_app_la_espera():
+    dicho = "Es un menú. ¿Te leo los precios?"
+    shoko = Conversacion(dicho, dicho)
+    async with client(shoko) as http:
+        nueva = (await http.post(CAPTURES_PATH, json=body(follow_up=True))).json()
+        assert shoko.asks_back
+        vieja = (await http.post(CAPTURES_PATH, json=body())).json()
+        assert not shoko.asks_back
+    assert (nueva["text"], nueva["follow_up"]) == ("Es un menú.", "¿Te leo los precios?")
+    assert vieja["text"] == dicho and "follow_up" not in vieja
+
+
+@pytest.mark.parametrize(("text", "expected"), [
+    ("Es un gato.", ("Es un gato.", None)),
+    ("¿Qué quieres saber?", ("¿Qué quieres saber?", None)),
+    ("Dice «¿Abierto?». Está cerrado.", ("Dice «¿Abierto?». Está cerrado.", None)),
+    ("Uno. ¿Dos? ¿Te leo más?\n", ("Uno. ¿Dos?", "¿Te leo más?")),
+    ("Es té, ¿te traduzco la caja?", ("Es té, ¿te traduzco la caja?", None)),
+])
+def test_separar_la_pregunta(text, expected):
+    assert split_follow_up(text) == expected
 
 
 async def test_la_respuesta_lleva_el_animo():

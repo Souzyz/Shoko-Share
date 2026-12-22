@@ -20,6 +20,7 @@ import binascii
 import hashlib
 import hmac
 import logging
+import re
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
@@ -79,6 +80,8 @@ class Capture(BaseModel):
     question: str | None = Field(default=None, min_length=1, max_length=1000)
     # JPEG en base64, sin prefijo `data:`.
     photo: str = Field(min_length=1, repr=False)
+    # La app sabe recibir un sí o un no, así que la respuesta puede acabar en pregunta.
+    follow_up: bool = False
 
     @model_validator(mode="after")
     def _pregunta_coherente(self) -> Capture:
@@ -188,6 +191,12 @@ def _error_response(error: GlassesError) -> JSONResponse:
                         status_code=error.http_status, headers=headers)
 
 
+def split_follow_up(text: str) -> tuple[str, str | None]:
+    """Separa la pregunta final. El teléfono la dice aparte y espera la respuesta."""
+    match = re.fullmatch(r"(.*[.!?…»\")])\s+(¿[^¿?]+\?)", text.strip(), re.DOTALL)
+    return (match[1], match[2]) if match else (text, None)
+
+
 def _mood(conversation: ConversationService) -> dict[str, str | int]:
     """Cómo queda Shoko tras contestar; el teléfono lo pinta en su cara."""
     presence = conversation.leer_presencia(utc_now())
@@ -240,18 +249,26 @@ def create_glasses_app(
                 f"{capture.mode}\0{capture.text}\0{capture.photo}".encode()).digest()
             reply = await ledger.run(
                 capture.capture_id, digest,
-                lambda: conversation.handle_photo(settings.session_id, capture.text, capture.photo),
+                lambda: conversation.handle_photo(
+                    settings.session_id, capture.text, capture.photo,
+                    asks_back=capture.follow_up),
             )
         except Exception as error:  # noqa: BLE001 - el teléfono siempre recibe algo que decir
             spoken = _spoken_error(error)
             if spoken.http_status >= 500:
                 logger.warning("Captura de las gafas fallida (%s).", type(error).__name__)
             return _error_response(spoken)
-        return JSONResponse({
+        text, question = reply.text, None
+        if capture.follow_up and reply.complete:
+            text, question = split_follow_up(text)
+        content = {
             "status": "ok" if reply.complete else "incompleta",
-            "text": reply.text,
+            "text": text,
             "capture_id": str(capture.capture_id),
             "mood": _mood(conversation),
-        })
+        }
+        if question is not None:
+            content["follow_up"] = question
+        return JSONResponse(content)
 
     return app

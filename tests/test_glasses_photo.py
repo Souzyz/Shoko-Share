@@ -60,6 +60,14 @@ async def test_solo_el_mensaje_actual_lleva_la_foto(db, persona_dir):  # noqa: F
     assert chat.call_count == 0
 
 
+async def test_solo_pregunta_de_vuelta_si_la_app_lo_admite(db, persona_dir):  # noqa: F811
+    eyes = FakeProvider(capture_requests=True)
+    conversation = service(db, persona_dir, eyes)
+    await conversation.handle_photo("gafas", "¿qué es?", PHOTO, now=NOW)
+    await conversation.handle_photo("gafas", "¿qué es?", PHOTO, now=NOW, asks_back=True)
+    assert ["conteste con sí o no" in r.system for r in eyes.captured_requests] == [False, True]
+
+
 async def test_el_chat_escrito_sigue_sin_imagenes(db, persona_dir):  # noqa: F811
     chat = FakeProvider(capture_requests=True)
     await service(db, persona_dir, FakeProvider(), chat).handle("s1", "hola", now=NOW)

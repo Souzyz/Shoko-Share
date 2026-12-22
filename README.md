@@ -38,7 +38,9 @@ curl https://TU-RASPBERRY.ts.net/v1/gafas/capturas \
 `mode` es `describir`, `leer` o `preguntar` (el único que lleva `question`). La
 respuesta siempre trae `status` y `text`, también cuando algo falla. Cuando sale
 bien trae además `mood`, el ánimo de Shoko: `{"mode": "entusiasmo", "level": 1}`.
-Reintentar con el mismo `capture_id` devuelve la misma respuesta sin volver a
+Con `"follow_up": true` en la petición, Shoko puede terminar con una pregunta de sí
+o no, que llega aparte en `follow_up`; el «sí» se manda como otra captura con la misma
+foto. Reintentar con el mismo `capture_id` devuelve la misma respuesta sin volver a
 cobrarla.
 
 **Con otro proveedor** (por ejemplo, un adaptador de Anthropic): basta con que
