@@ -21,8 +21,9 @@ ttl:
   calendar_cache_minutes: 30
 
 budget:
+  # Tope del mes para TODO lo que cobra (modelo de lenguaje y voz). El del dia
+  # es la decima parte si no se pone daily_limit_mxn.
   monthly_limit_mxn: 400.0
-  daily_limit_mxn: 20.0
   warn_ratio: 0.8
 
 memory:
@@ -97,10 +98,18 @@ memory_functional:
   max_retrieval_chars: 1500
 
 # Tarifas en USD por millon de tokens. Fuente de verdad unica: este archivo.
-# Verificadas el 2026-07-20 contra fuentes publicas de precios de OpenAI.
+# OpenAI: verificadas el 2026-07-20 contra sus fuentes publicas de precios.
+# Claude: 2026-12-24, platform.claude.com/docs/en/about-claude/pricing
+#   (escribir en cache: tarifa de 5 minutos). Claude Haiku 5.5 cobra mas a
+#   partir de 100 mil tokens de entrada; el contexto de aqui queda muy abajo.
+# Voz de Fish Audio: 2026-12-24, docs.fish.audio/developer-guide/models-pricing
 pricing:
-  version: openai-2026-07-20
+  version: openai-2026-07-20_claude-fish-2026-12-24
   usd_to_mxn: 20.0
+  voice_usd_per_million_bytes:
+    s2.1-pro: 15.0
+    s2-pro: 15.0
+    s1: 15.0
   models:
     gpt-5.4-mini-2026-03-17:
       input_usd_per_mtok: 0.75
@@ -110,3 +119,23 @@ pricing:
       input_usd_per_mtok: 0.75
       cached_input_usd_per_mtok: 0.075
       output_usd_per_mtok: 4.5
+    claude-opus-5-6:
+      input_usd_per_mtok: 4.0
+      cached_input_usd_per_mtok: 0.2
+      cache_write_usd_per_mtok: 5.0
+      output_usd_per_mtok: 20.0
+    claude-sonnet-5-6:
+      input_usd_per_mtok: 2.0
+      cached_input_usd_per_mtok: 0.1
+      cache_write_usd_per_mtok: 2.5
+      output_usd_per_mtok: 10.0
+    claude-haiku-5-5:
+      input_usd_per_mtok: 0.1
+      cached_input_usd_per_mtok: 0.01
+      cache_write_usd_per_mtok: 0.125
+      output_usd_per_mtok: 0.5
+    claude-fable-5-2:
+      input_usd_per_mtok: 8.0
+      cached_input_usd_per_mtok: 0.2
+      cache_write_usd_per_mtok: 10.0
+      output_usd_per_mtok: 40.0

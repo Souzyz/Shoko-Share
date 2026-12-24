@@ -34,13 +34,14 @@ from pydantic import (
 )
 
 from asuna.config.glasses import GlassesSettings
+from asuna.core import limit_notices
 from asuna.core.conversation import (
     ConversationReply,
     ConversationService,
     PhotoUnavailableError,
 )
 from asuna.core.session import InvalidTurnError
-from asuna.llm.budget import BudgetExceededError, BudgetUnavailableError
+from asuna.llm.budget import BudgetService, BudgetUnavailableError
 from asuna.llm.providers.base import (
     LLMConnectionError,
     LLMProviderError,
@@ -130,11 +131,18 @@ class Capture(BaseModel):
 class Door:
     """Lo que comparten todas las rutas: la clave y el registro de reintentos."""
 
-    def __init__(self, token: SecretStr) -> None:
+    def __init__(self, token: SecretStr, budget: BudgetService | None = None) -> None:
         self._expected = b"Bearer " + token.get_secret_value().encode("ascii")
         self.ledger = CaptureLedger()
         # Lo que `/estado` anuncia además de las fotos; cada grupo de rutas añade lo suyo.
         self.features: dict[str, bool] = {}
+        self._budget = budget
+
+    def with_heads_up(self, content: dict) -> dict:
+        """Añade a la respuesta, una sola vez, que el tope del mes está cerca."""
+        if self._budget is not None and self._budget.take_warning():
+            content["text"] = f"{content['text']} {limit_notices.ALMOST_SPENT}"
+        return content
 
     def authorize(self, request: Request) -> None:
         received = request.headers.get("authorization", "").encode("latin-1", "replace")
@@ -236,11 +244,10 @@ def _spoken_error(error: Exception) -> GlassesError:
         return GlassesError(422, "pregunta_invalida", "No puedo procesar esa pregunta.")
     if isinstance(error, PhotoUnavailableError):
         return GlassesError(503, "sin_vision", "El modelo configurado no puede ver fotos.")
-    if isinstance(error, BudgetExceededError):
-        return GlassesError(503, "presupuesto", "Se acabó el presupuesto por ahora.")
-    if isinstance(error, BudgetUnavailableError):
-        return GlassesError(503, "contabilidad",
-                            "Hay un problema con el registro de gastos. Revísalo en Shoko.")
+    notice = limit_notices.notice_for(error)
+    if notice is not None:
+        code = "contabilidad" if isinstance(error, BudgetUnavailableError) else "presupuesto"
+        return GlassesError(503, code, notice)
     if isinstance(error, LLMTimeoutError):
         return GlassesError(504, "tiempo_agotado", "Tardé demasiado. Inténtalo de nuevo.")
     if isinstance(error, LLMRateLimitError):
@@ -303,12 +310,14 @@ def create_glasses_app(
     conversation: ConversationService,
     settings: GlassesSettings,
     on_close: Callable[[], Awaitable[None]] | None = None,
+    budget: BudgetService | None = None,
 ) -> FastAPI:
-    """`on_close` corre al apagar, dentro del ciclo de vida del servidor."""
+    """`on_close` corre al apagar, dentro del ciclo de vida del servidor. Con
+    `budget`, Shoko avisa cuando se acerca al tope del mes."""
     if settings.token is None:
         raise ValueError("El servicio de las gafas necesita una clave.")
     max_body = settings.max_photo_bytes * 4 // 3 + JSON_OVERHEAD_BYTES
-    door = Door(settings.token)
+    door = Door(settings.token, budget)
     ledger = door.ledger
 
     @asynccontextmanager
@@ -343,7 +352,7 @@ def create_glasses_app(
             content["text"], question = split_follow_up(content["text"])
             if question is not None:
                 content["follow_up"] = question
-        return content
+        return door.with_heads_up(content)
 
     async def ask_memories(body: bytes) -> dict:
         asked = _parse_question(body)
@@ -354,7 +363,7 @@ def create_glasses_app(
         )
         content = _content(conversation, reply, len(asked.memories))
         content["question_id"] = str(asked.question_id)
-        return content
+        return door.with_heads_up(content)
 
     @app.get(HEALTH_PATH)
     async def get_health(request: Request) -> JSONResponse:

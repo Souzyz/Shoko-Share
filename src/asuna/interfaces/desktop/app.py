@@ -428,7 +428,10 @@ def run_desktop(argv: list[str] | None = None, *, updates=None, resume_session=N
             if voice_settings.stt_model_path is None:
                 voice_settings = voice_settings.model_copy(update={
                     "stt_model_path": lifecycle.settings.paths.data_dir / "voice-models" / "whisper-small"})
-            state["voice"] = attach_voice(window, voice_settings, lifecycle.settings.paths.data_dir)
+            from asuna.voice.usage import VoiceCharge
+            state["voice"] = attach_voice(
+                window, voice_settings, lifecycle.settings.paths.data_dir,
+                charge=VoiceCharge(facade.charge_voice, lifecycle.settings.pricing, voice_settings.fish_model))
             avatar = state.get("avatar")
             if avatar is not None:
                 player = state["voice"].player

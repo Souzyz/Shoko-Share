@@ -15,9 +15,14 @@ equivalencias ni se usa la tarifa configurada como fallback: se lanza
 `UnknownModelPricingError` y la capa superior conserva la respuesta,
 marca `usage_recorded=false` y deja el presupuesto en fail-closed.
 
-El desglose separa entrada no cacheada, entrada cacheada y salida. Si el
-reporte de caché es inconsistente (cacheada > total), TODA la entrada se
-cobra como no cacheada: lo conservador es lo más caro, jamás lo más barato.
+El desglose separa entrada no cacheada, leída de caché, guardada en caché y
+salida. Si el reporte de caché es inconsistente (caché > total), TODA la
+entrada se cobra con la tarifa de entrada más alta: lo conservador es lo más
+caro, jamás lo más barato.
+
+La voz se cobra por byte de texto y su costo se conoce ANTES de enviarla
+(`voice_cost_mxn`). El de una llamada cortada a medias no se conoce, así que
+se cuenta de más (`worst_case_for`).
 """
 
 from __future__ import annotations
@@ -25,7 +30,8 @@ from __future__ import annotations
 from decimal import Decimal
 
 from asuna.config.settings import ModelPricing, PricingSettings
-from asuna.llm.models import UsageMetadata
+from asuna.llm.models import LLMRequest, UsageMetadata
+from asuna.llm.tokens import estimate_payload_tokens
 
 
 class PricingError(RuntimeError):
@@ -41,6 +47,17 @@ def _decimal(value: float | int) -> Decimal:
 
 
 _MTOK = Decimal(1_000_000)
+
+
+def voice_cost_mxn(pricing: PricingSettings, model: str, size_bytes: int) -> Decimal:
+    """Costo exacto en MXN de decir `size_bytes` bytes de texto con `model`."""
+    rate = pricing.voice_usd_per_million_bytes.get(model)
+    if rate is None:
+        raise UnknownModelPricingError(
+            f"La voz {model!r} no tiene tarifa en la configuración "
+            "(pricing.voice_usd_per_million_bytes)."
+        )
+    return _decimal(size_bytes) * _decimal(rate) / _MTOK * _decimal(pricing.usd_to_mxn)
 
 
 class CostCalculator:
@@ -82,20 +99,43 @@ class CostCalculator:
     ) -> UsageMetadata:
         """Devuelve un UsageMetadata con `estimated_cost_mxn` calculado."""
         rates = self._rates_for(reported_model)
+        input_rate = _decimal(rates.input_usd_per_mtok)
+        write_rate = input_rate if rates.cache_write_usd_per_mtok is None else (
+            _decimal(rates.cache_write_usd_per_mtok))
         cached = usage.cached_input_tokens
-        if cached > usage.input_tokens:
-            # Reporte inconsistente: todo se cobra como no cacheado.
-            cached = 0
-        non_cached = usage.input_tokens - cached
+        written = usage.cache_write_input_tokens
+        if cached + written > usage.input_tokens:
+            # Reporte inconsistente: toda la entrada a la tarifa más alta
+            # (la de guardar en caché solo si el reporte dice que se guardó).
+            if written:
+                input_rate = max(input_rate, write_rate)
+            cached = written = 0
+        non_cached = usage.input_tokens - cached - written
         cost_usd = (
-            _decimal(non_cached) * _decimal(rates.input_usd_per_mtok)
+            _decimal(non_cached) * input_rate
             + _decimal(cached) * _decimal(rates.cached_input_usd_per_mtok)
+            + _decimal(written) * write_rate
             + _decimal(usage.output_tokens) * _decimal(rates.output_usd_per_mtok)
         ) / _MTOK
         cost_mxn = cost_usd * _decimal(self._pricing.usd_to_mxn)
-        return UsageMetadata(
-            input_tokens=usage.input_tokens,
-            cached_input_tokens=usage.cached_input_tokens,
-            output_tokens=usage.output_tokens,
-            estimated_cost_mxn=float(cost_mxn),
+        return usage.model_copy(update={"estimated_cost_mxn": float(cost_mxn)})
+
+    @property
+    def configured_model(self) -> str:
+        return self._configured_model
+
+    def worst_case_for(self, request: LLMRequest) -> UsageMetadata:
+        """Cuenta prudente de una petición de la que no llegó el uso real: la
+        entrada estimada más TODA la salida permitida. Es la única que usa la
+        tarifa del modelo configurado, porque no hubo respuesta."""
+        estimate = estimate_payload_tokens({
+            "messages": [{"content": request.system}, *(
+                {"content": message.content, "images": message.images}
+                for message in request.messages)],
+            "tools": [tool.model_dump(mode="json") for tool in request.tools_declared],
+            "format": request.response_schema,
+        })
+        return self.cost_for(
+            UsageMetadata(input_tokens=estimate.total, output_tokens=request.max_tokens),
+            self._configured_model,
         )

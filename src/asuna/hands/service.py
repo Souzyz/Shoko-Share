@@ -21,6 +21,7 @@ from datetime import datetime, timedelta
 from typing import Any, Awaitable, Callable
 
 from asuna.config.hands import HandsSettings
+from asuna.core.limit_notices import STOPPING_ERRORS
 from asuna.hands import recipes
 from asuna.hands.context import HandsContext
 from asuna.hands.executor import Executor, VisionLocate, VisionDescribe
@@ -671,6 +672,8 @@ class HandsService:
             raise
         except HandsError as error:
             final, reason = TaskState.FAILED, f"No pude continuar ({error.code})."
+        except STOPPING_ERRORS:
+            final, reason = TaskState.FAILED, "Me detuve por el freno de gastos; no hay más llamadas por ahora."
         except Exception as error:  # noqa: BLE001 - la tarea falla, Shoko sigue
             logger.error("Manos: fallo interno de la tarea (%s)", type(error).__name__)
             final, reason = TaskState.FAILED, "Fallo interno de Manos."

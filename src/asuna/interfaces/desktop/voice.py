@@ -23,11 +23,12 @@ logger = logging.getLogger(__name__)
 MESSAGES = {
     "not_configured": "Falta la clave o el identificador de voz de Fish.",
     "credential": "Fish no aceptó la clave. Revisa la configuración.",
-    "credit": "Fish indica saldo insuficiente. El texto sigue disponible.",
+    "credit": "Fish indica saldo insuficiente o que la clave llegó a su tope. El texto sigue disponible.",
     "rate_limit": "Fish está limitando las solicitudes. No se reintentó.",
     "text_limit": "Respuesta larga: quedó solo en texto para limitar el gasto.",
     "audio_limit": "Se alcanzó el límite de duración de voz.",
     "budget": "Límite mensual local de voz alcanzado. El chat sigue funcionando.",
+    "spend_limit": "Se alcanzó el tope de gasto, que incluye la voz. El texto sigue disponible.",
     "budget_unavailable": "No pude comprobar el límite de voz; no envié la solicitud.",
     "connect_timeout": "Se agotó la espera al conectar con Fish. El texto sigue disponible.",
     "connection": "No pude conectar con Fish. El texto sigue disponible.",
@@ -577,7 +578,7 @@ class UnavailableVoice(QObject):
         pass
 
 
-def attach_voice(window, settings, data_dir):
+def attach_voice(window, settings, data_dir, *, charge=None):
     try:
         _audio_types()
     except (ImportError, OSError):
@@ -585,4 +586,4 @@ def attach_voice(window, settings, data_dir):
     from asuna.voice.usage import VoiceAllowance
     allowance = VoiceAllowance(data_dir / "voice-usage.sqlite3", settings.max_monthly_text_bytes)
     return VoiceController(window.conversation, settings, parent=window,
-                           tts=FishSpeech(settings, allowance=allowance))
+                           tts=FishSpeech(settings, allowance=allowance, charge=charge))

@@ -172,6 +172,7 @@ class TestHonestMessages:
             cli = ChatCli(app, "cli-prueba")
             lines, _ = await cli.handle_line("hola")
             assert "Presupuesto agotado" in lines[0]
+            assert "hasta mañana" in lines[0]
         finally:
             await app.close()
 

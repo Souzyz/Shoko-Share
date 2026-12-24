@@ -46,6 +46,9 @@ class FakeBudget:
         self.status = status
         self.raises: Exception | None = None
 
+    def take_warning(self) -> bool:
+        return False
+
     async def snapshot(self, now):  # noqa: ANN001
         if self.raises is not None:
             raise self.raises

@@ -37,6 +37,7 @@ import json
 import time
 from typing import Any
 
+import httpx
 import openai as openai_sdk
 
 from asuna.llm.models import (
@@ -54,6 +55,7 @@ from asuna.llm.providers.base import (
     LLMProvider,
     LLMProviderError,
     LLMRateLimitError,
+    LLMSpendLimitError,
     LLMTimeoutError,
 )
 
@@ -217,10 +219,22 @@ class OpenAIProvider(LLMProvider):
                 "ASUNA_LLM__API_KEY."
             ) from error
         except openai_sdk.RateLimitError as error:
+            # Mismo 429 para dos cosas distintas: solo el límite de tasa se
+            # arregla esperando.
+            if error.code == "insufficient_quota":
+                raise LLMSpendLimitError(
+                    "La cuenta de OpenAI no tiene saldo o llegó a su propio "
+                    "tope de gasto."
+                ) from error
             raise LLMRateLimitError(
                 "OpenAI aplicó límite de tasa (429); reintenta más tarde."
             ) from error
         except openai_sdk.APITimeoutError as error:
+            if isinstance(error.__cause__, httpx.ConnectTimeout):
+                # Nunca salió: es falta de conexión y no se pudo cobrar.
+                raise LLMConnectionError(
+                    "No se pudo conectar con OpenAI: ConnectTimeout."
+                ) from error
             # Antes que APIConnectionError (es su subclase): un timeout de
             # transporte es un timeout, no un problema genérico de red.
             raise LLMTimeoutError(

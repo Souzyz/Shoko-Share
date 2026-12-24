@@ -38,7 +38,7 @@ class TestDefaults:
     def test_budget_defaults(self) -> None:
         settings = make_settings()
         assert settings.budget.monthly_limit_mxn == 400.0
-        assert settings.budget.daily_limit_mxn == 20.0
+        assert settings.budget.daily_limit_mxn == 40.0  # la décima parte del mes
         assert settings.budget.warn_ratio == 0.8
 
     def test_paths_are_pathlib_and_derived(self) -> None:

@@ -14,6 +14,7 @@ from collections.abc import Callable
 import asyncio
 import logging
 from datetime import date, datetime, time, timedelta
+from decimal import Decimal
 from zoneinfo import ZoneInfo
 
 from asuna.core.memory.models import (
@@ -42,6 +43,7 @@ from asuna.core.reminders.service import (
     ProposalIncompleteError,
     ProposalQuestion,
 )
+from asuna.core import limit_notices
 from asuna.core.scope_guard import ScopeCategory
 from asuna.interfaces.presentation.dtos import (
     BudgetDTO,
@@ -89,13 +91,13 @@ from asuna.interfaces.presentation.runtime import (
     StatusCompleteness,
     VigilanciaEstado,
 )
-from asuna.llm.budget import BudgetExceededError, BudgetUnavailableError
 from asuna.llm.providers.base import (
     LLMAuthenticationError,
     LLMConnectionError,
     LLMInvalidResponseError,
     LLMProviderError,
     LLMRateLimitError,
+    LLMSpendLimitError,
     LLMTimeoutError,
 )
 from asuna.interfaces.presentation.dtos import TAMANO_PAGINA
@@ -1264,21 +1266,11 @@ class PresentationFacade:
                 **({"study_selection": study_selection} if study_selection is not None else {}),
                 **({"study_task": study_task} if study_task is not None else {}),
             )
-        except BudgetExceededError:
+        except limit_notices.STOPPING_ERRORS as error:
+            if isinstance(error, LLMSpendLimitError):
+                self._set_availability("no_disponible")
             return ChatReplyDTO(
-                texto=(
-                    "El presupuesto de nube de este mes se agotó; no podré "
-                    "conversar por nube hasta que empiece el mes."
-                ),
-                provider="core",
-                persistida=False,
-            )
-        except BudgetUnavailableError:
-            return ChatReplyDTO(
-                texto=(
-                    "El registro de costos está en fail-closed; revisa la base "
-                    "antes de continuar."
-                ),
+                texto=limit_notices.notice_for(error),
                 provider="core",
                 persistida=False,
             )
@@ -1308,8 +1300,11 @@ class PresentationFacade:
                 provider="core",
                 persistida=False,
             )
-        except (LLMTimeoutError, LLMRateLimitError, LLMProviderError):
+        except (LLMTimeoutError, LLMRateLimitError, LLMProviderError) as error:
             self._set_availability("no_disponible")
+            if isinstance(error, LLMTimeoutError):
+                # Se apuntó con una cuenta prudente (ver gateway): cambió el gasto.
+                self._events.emit(EventKind.BUDGET_CHANGED)
             return ChatReplyDTO(
                 texto="No pude completar el intercambio; inténtalo de nuevo.",
                 provider="core",
@@ -1337,7 +1332,18 @@ class PresentationFacade:
             persistida=reply.persisted,
             avatar_gesture=reply.avatar_gesture,
             tarea_manos=getattr(reply, "hands_task_id", None),
+            aviso=self._heads_up(),
         )
+
+    def _heads_up(self) -> str | None:
+        if self._budget is not None and self._budget.take_warning():
+            return limit_notices.INTERFACE_ALMOST
+        return None
+
+    async def charge_voice(self, cost_mxn: Decimal, provider: str, model: str) -> None:
+        """Apunta lo que va a costar una frase hablada, antes de mandarla."""
+        await self._budget.charge(cost_mxn, provider, model)
+        self._events.emit(EventKind.BUDGET_CHANGED)
 
     # --- Manos -----------------------------------------------------------------
     @property

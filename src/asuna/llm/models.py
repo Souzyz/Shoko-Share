@@ -98,14 +98,17 @@ class UsageMetadata(BaseModel):
     """Uso reportado por el proveedor (tokens y costo estimado).
 
     `input_tokens` es la entrada TOTAL; `cached_input_tokens` es el
-    subconjunto servido desde caché del proveedor. Si el proveedor no
-    reporta el desglose, queda en 0 y toda la entrada se trata como no
-    cacheada (conservador)."""
+    subconjunto servido desde caché del proveedor y `cache_write_input_tokens`
+    el que se guardó en ella. Si el proveedor no reporta el desglose, quedan
+    en 0 y toda la entrada se trata como no cacheada (conservador). Un
+    proveedor que informe la caché APARTE de la entrada (Claude) debe
+    sumarla a `input_tokens` en su adaptador."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     input_tokens: int = Field(default=0, ge=0)
     cached_input_tokens: int = Field(default=0, ge=0)
+    cache_write_input_tokens: int = Field(default=0, ge=0)
     output_tokens: int = Field(default=0, ge=0)
     estimated_cost_mxn: float = Field(default=0.0, ge=0)
 

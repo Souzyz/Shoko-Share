@@ -743,7 +743,7 @@ class ConversationController:
         self._turnos = _map_turns(thread)
         self._transient = ()
         self._set_pending(card)
-        self._aviso = None
+        self._aviso = reply.aviso
         self._resolve_resting_state()
         # Metadatos de sesiones (contador de turnos persistido) con `active_id`.
         # Si ESTO falla, el hilo YA se recuperó: no se reenvía ni se descarta la

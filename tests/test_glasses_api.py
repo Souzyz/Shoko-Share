@@ -13,6 +13,7 @@ import pytest
 from pydantic import SecretStr, ValidationError
 
 from asuna.config.glasses import GlassesSettings
+from asuna.core import limit_notices
 from asuna.core.conversation import ConversationReply, PhotoUnavailableError
 from asuna.core.presence.engine import aplicar_senal, estado_inicial
 from asuna.core.presence.models import PresenceSignal
@@ -28,9 +29,9 @@ from asuna.interfaces.api.glasses import (
     split_memory,
 )
 from asuna.interfaces.cli.main import main
-from asuna.llm.budget import BudgetExceededError
+from asuna.llm.budget import BudgetExceededError, BudgetUnavailableError
 from asuna.llm.models import UsageMetadata
-from asuna.llm.providers.base import LLMConnectionError, LLMTimeoutError
+from asuna.llm.providers.base import LLMConnectionError, LLMSpendLimitError, LLMTimeoutError
 
 TOKEN = "k" * 43
 AUTH = {"Authorization": f"Bearer {TOKEN}"}
@@ -67,9 +68,9 @@ class Conversacion:
         return await self.handle_photo(session_id, question, "", memories=memories)
 
 
-def client(conversation, **settings) -> httpx.AsyncClient:
+def client(conversation, budget=None, **settings) -> httpx.AsyncClient:
     app = create_glasses_app(
-        conversation, GlassesSettings(token=SecretStr(TOKEN), **settings))
+        conversation, GlassesSettings(token=SecretStr(TOKEN), **settings), budget=budget)
     return httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://gafas", headers=AUTH)
 
@@ -276,6 +277,36 @@ async def test_errores_hablados_y_logs_sin_contenido(error, status, caplog):
     assert type(error).__name__ in propios
     for privado in ("SECRETO", "PREGUNTA-PRIVADA", sent["photo"], TOKEN):
         assert privado not in propios and privado not in response.text
+
+
+@pytest.mark.parametrize(("error", "code", "text"), [
+    (BudgetExceededError("x", period="dia"), "presupuesto", limit_notices.DAY_SPENT),
+    (BudgetExceededError("x", period="mes"), "presupuesto", limit_notices.MONTH_SPENT),
+    (LLMSpendLimitError("x"), "presupuesto", limit_notices.ACCOUNT_SPENT),
+    (BudgetUnavailableError("x"), "contabilidad", limit_notices.UNTRACKED),
+])
+async def test_al_llegar_al_tope_dice_por_que(error, code, text):
+    async with client(Conversacion(error)) as http:
+        response = await http.post(CAPTURES_PATH, json=body())
+    assert response.status_code == 503
+    assert response.json() == {"status": code, "text": text}
+
+
+async def test_avisa_que_se_acerca_al_tope_antes_de_la_pregunta():
+    class Budget:
+        due = True
+
+        def take_warning(self):
+            due, self.due = self.due, False
+            return due
+
+    dicho = "Es un menú. ¿Te leo los precios?"
+    async with client(Conversacion(dicho, dicho), Budget()) as http:
+        first = (await http.post(CAPTURES_PATH, json=body(follow_up=True))).json()
+        again = (await http.post(CAPTURES_PATH, json=body(follow_up=True))).json()
+    assert first["text"] == f"Es un menú. {limit_notices.ALMOST_SPENT}"
+    assert first["follow_up"] == "¿Te leo los precios?"
+    assert again["text"] == "Es un menú."
 
 
 async def test_si_el_telefono_se_va_la_respuesta_queda_lista():

@@ -37,6 +37,11 @@ class LLMRateLimitError(LLMProviderError):
     """El proveedor aplicó límite de tasa."""
 
 
+class LLMSpendLimitError(LLMProviderError):
+    """La cuenta del proveedor se quedó sin saldo o llegó a su propio tope de
+    gasto. Reintentar no sirve: lo arregla el dueño en la página del proveedor."""
+
+
 class LLMConnectionError(LLMProviderError):
     """No se pudo conectar con el proveedor (red o timeout de transporte)."""
 

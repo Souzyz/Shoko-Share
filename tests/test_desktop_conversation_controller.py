@@ -389,6 +389,19 @@ class TestSending:
         await drain(tracker)
         assert facade.calls["send"] == 1
 
+    async def test_spending_heads_up_is_shown_next_to_the_reply(self) -> None:
+        facade = FakeFacade()
+        facade.sessions = [sess("A")]
+        near = reply().model_copy(update={"aviso": "Cerca del tope."})
+        facade.send_replies = [near, reply()]
+        controller, view, tracker = await start(facade)
+        controller.send("hola")
+        await drain(tracker)
+        assert view.last.aviso == "Cerca del tope."
+        controller.send("otra")
+        await drain(tracker)
+        assert view.last.aviso is None
+
     async def test_double_send_calls_facade_once(self) -> None:
         facade = FakeFacade()
         facade.sessions = [sess("A")]

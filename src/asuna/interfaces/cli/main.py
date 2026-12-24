@@ -45,6 +45,7 @@ from asuna.logging_bootstrap import (
 from asuna.persona.install import PersonaInstallError, ensure_factory_persona
 from asuna.core.context_assembler import ContextAssemblyError
 from asuna.core.conversation import ConversationError
+from asuna.core.limit_notices import INTERFACE_ALMOST
 from asuna.core.session import InvalidTurnError, SessionError
 from asuna.llm.budget import (
     BudgetExceededError,
@@ -56,6 +57,7 @@ from asuna.llm.providers.base import (
     LLMConnectionError,
     LLMProviderError,
     LLMRateLimitError,
+    LLMSpendLimitError,
     LLMTimeoutError,
 )
 
@@ -137,15 +139,21 @@ class ChatCli:
     async def _converse(self, line: str) -> list[str]:
         try:
             reply = await self._app.conversation.handle(self.session_id, line)
-        except BudgetExceededError:
+        except BudgetExceededError as error:
+            until = "el día 1" if error.period == "mes" else "mañana"
             return [
-                "Presupuesto agotado: no haré llamadas nuevas al proveedor "
-                "hasta que el día o el mes se renueven (o ajustes el límite)."
+                f"Presupuesto agotado: no haré llamadas nuevas hasta {until}. "
+                "Para seguir antes, sube ASUNA_BUDGET__MONTHLY_LIMIT_MXN en "
+                "tu .env y reinicia. Con `asuna gastos` ves en qué se fue."
             ]
         except BudgetUnavailableError:
             return [
-                "El registro de costos está en fail-closed tras una falla "
-                "contable; revisa la base y reinicia antes de continuar."
+                "No pude apuntar un gasto, así que dejé de hacer llamadas; "
+                "revisa la base y reinicia antes de continuar."
+            ]
+        except LLMSpendLimitError as error:
+            return [
+                f"{error} Revísalo en la página de facturación del proveedor."
             ]
         except LLMAuthenticationError:
             return [
@@ -202,6 +210,8 @@ class ChatCli:
                 "Aviso: el costo de esta llamada NO quedó registrado; el "
                 "presupuesto está en fail-closed hasta revisarlo."
             )
+        if self._app.budget.take_warning():
+            lines.append(f"Aviso: {INTERFACE_ALMOST}")
         return lines
 
 
@@ -770,7 +780,8 @@ async def run_glasses(settings: AsunaSettings) -> int:
             file=sys.stderr,
         )
     print(f"Servicio del iPhone en http://{glasses.host}:{glasses.port}")
-    service = create_glasses_app(app.conversation, glasses, on_close=app.close)
+    service = create_glasses_app(
+        app.conversation, glasses, on_close=app.close, budget=app.budget)
     add_shoko_routes(
         service, app.conversation, PresentationFacade.from_app(app), glasses.session_id,
         memories=app.memory_service is not None)
@@ -883,6 +894,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
     subparsers.add_parser("chat", help="Conversación de texto con ASUNA")
+    subparsers.add_parser(
+        "gastos", help="Cuánto va del tope del mes, y cuánto fue de voz (sin LLM)"
+    )
 
     scheduler_parser = subparsers.add_parser(
         "scheduler",
@@ -1045,6 +1059,10 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "chat":
             settings = _load_settings_for_run()
             return asyncio.run(run_chat(settings))
+        if args.command == "gastos":
+            from asuna.interfaces.cli.spending import run_spending
+
+            return asyncio.run(run_spending(_load_settings_for_run()))
         if args.command == "scheduler":
             settings = _load_settings_for_run()
             return asyncio.run(

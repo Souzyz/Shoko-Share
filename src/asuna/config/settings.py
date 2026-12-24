@@ -86,9 +86,18 @@ class TtlSettings(_StrictModel):
 class BudgetSettings(_StrictModel):
     """Límites de gasto del gateway LLM, en pesos mexicanos."""
 
+    # Todo lo que cobra: el modelo de lenguaje y la voz de Fish Audio.
     monthly_limit_mxn: float = Field(default=400.0, gt=0)
-    daily_limit_mxn: float = Field(default=20.0, gt=0)
+    # Sin valor propio es la décima parte del mes: basta cambiar UNA cifra, y
+    # un error que repita llamadas no se acaba el mes completo en un día.
+    daily_limit_mxn: float | None = Field(default=None, gt=0)
     warn_ratio: float = Field(default=0.8, gt=0, le=1)
+
+    @model_validator(mode="after")
+    def _derive_daily_limit(self) -> "BudgetSettings":
+        if self.daily_limit_mxn is None:
+            self.daily_limit_mxn = self.monthly_limit_mxn / 10
+        return self
 
 
 class MemorySettings(_StrictModel):
@@ -447,6 +456,9 @@ class ModelPricing(_StrictModel):
 
     input_usd_per_mtok: float = Field(ge=0)
     cached_input_usd_per_mtok: float = Field(ge=0)
+    # Solo para proveedores que cobran aparte por guardar en caché (Claude).
+    # Sin tarifa propia, esos tokens se cobran como entrada normal.
+    cache_write_usd_per_mtok: float | None = Field(default=None, ge=0)
     output_usd_per_mtok: float = Field(ge=0)
 
 
@@ -458,6 +470,8 @@ class PricingSettings(_StrictModel):
     version: str = Field(min_length=1)
     usd_to_mxn: float = Field(default=20.0, gt=0)
     models: dict[str, ModelPricing] = Field(default_factory=dict)
+    # Voz: USD por millón de bytes UTF-8 de texto, por modelo de Fish Audio.
+    voice_usd_per_million_bytes: dict[str, float] = Field(default_factory=dict)
 
 
 class _YamlDefaultsSource(PydanticBaseSettingsSource):

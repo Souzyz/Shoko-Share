@@ -567,6 +567,8 @@ class ChatReplyDTO(BaseModel):
     avatar_gesture: AvatarGesture | None = None
     # Manos: id de la tarea que este turno propuso, empezó o controló.
     tarea_manos: str | None = None
+    # Aviso de la interfaz que acompaña a la respuesta sin ser parte de ella.
+    aviso: str | None = None
 
     def __repr__(self) -> str:  # sin texto
         return (

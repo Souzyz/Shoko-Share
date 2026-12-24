@@ -161,7 +161,7 @@ def add_shoko_routes(
         if proposal is not None:
             content["text"] = split_proposal(reply.text, proposal.lineas)
             content["proposal"] = _card(proposal)
-        return content
+        return door.with_heads_up(content)
 
     async def send_message(body: bytes) -> dict:
         message = _parse(Message, body)

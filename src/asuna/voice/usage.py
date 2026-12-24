@@ -1,14 +1,42 @@
-"""Conservative byte allowance, not a provider invoice or an FX estimate.
+"""What speaking costs, reserved before sending and never refunded.
 
-Reserve before sending, never refund ambiguous/canceled requests. Only UTC
-month and byte count persist in a separate local database, no voice/text/key.
+`VoiceAllowance` is a byte allowance of the voice alone: only UTC month and
+byte count persist in a separate local database, no voice/text/key.
+`VoiceCharge` puts the same request in the one spending limit shared with the
+language model, so a silent chat cannot leave the voice spending on its own.
 """
+from collections.abc import Awaitable, Callable
 from datetime import datetime, timezone
 from contextlib import closing
+from decimal import Decimal
 from pathlib import Path
 import sqlite3
 
+from asuna.config.settings import PricingSettings
+from asuna.llm.budget import BudgetExceededError, BudgetUnavailableError
+from asuna.llm.pricing import UnknownModelPricingError, voice_cost_mxn
 from asuna.voice.fish import VoiceError
+
+PROVIDER = "fish-audio"
+
+
+class VoiceCharge:
+    """`charge(cost_mxn, provider, model)` is `BudgetService.charge` or a wrapper."""
+
+    def __init__(self, charge: Callable[[Decimal, str, str], Awaitable[None]],
+                 pricing: PricingSettings, model: str) -> None:
+        self._charge = charge
+        self._pricing = pricing
+        self._model = model
+
+    async def __call__(self, size_bytes: int) -> None:
+        try:
+            await self._charge(voice_cost_mxn(self._pricing, self._model, size_bytes),
+                               PROVIDER, self._model)
+        except BudgetExceededError:
+            raise VoiceError("spend_limit") from None
+        except (BudgetUnavailableError, UnknownModelPricingError):
+            raise VoiceError("budget_unavailable") from None
 
 
 class VoiceAllowance:

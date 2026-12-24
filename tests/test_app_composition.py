@@ -665,9 +665,9 @@ class TestLocalComposition:
             budget_clock=lambda: NOW,
         )
         try:
-            # La nube ya agotó el límite diario (20.0 MXN por defecto).
+            # La nube ya agotó el límite diario (40.0 MXN por defecto).
             await app.budget.record_usage(
-                UsageMetadata(estimated_cost_mxn=20.0), "openai"
+                UsageMetadata(estimated_cost_mxn=40.0), "openai"
             )
             reply = await app.conversation.handle("cli", "hola", now=NOW)
             assert reply.text == "hola desde el runtime local"

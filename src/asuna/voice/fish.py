@@ -20,7 +20,7 @@ PCM_BYTES_PER_SECOND = SAMPLE_RATE * 2  # signed little-endian int16, mono
 ENDPOINT = "https://api.fish.audio/v1/tts"
 
 _FAILURE_CODES = frozenset({
-    "budget", "budget_unavailable", "credential", "credit", "rate_limit",
+    "budget", "spend_limit", "budget_unavailable", "credential", "credit", "rate_limit",
     "provider", "audio_format", "audio_limit", "connect_timeout", "connection",
     "request_timeout", "first_audio_timeout", "stream_timeout", "network",
     "stream_interrupted",
@@ -47,9 +47,10 @@ class VoiceError(Exception):
 
 
 class FishSpeech:
-    def __init__(self, settings: VoiceSettings, *, transport=None, allowance=None):
+    def __init__(self, settings: VoiceSettings, *, transport=None, allowance=None, charge=None):
         self.settings = settings
         self._allowance = allowance
+        self._charge = charge
         self._client = httpx.AsyncClient(
             timeout=httpx.Timeout(settings.request_timeout_s,
                                   connect=min(10, settings.request_timeout_s)),
@@ -90,6 +91,8 @@ class FishSpeech:
                 # Bounded SQLite operation off Qt; cancellation can conservatively
                 # consume the allowance, but can never make a free paid request.
                 await asyncio.to_thread(self._allowance.reserve, size)
+            if self._charge is not None:
+                await self._charge(size)
             request = self._client.build_request(
                 "POST", ENDPOINT,
                 headers={"Authorization": "Bearer " + self.settings.fish_api_key.get_secret_value(),

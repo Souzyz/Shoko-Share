@@ -87,6 +87,40 @@ declare `supports_images = True` y convierta `ChatMessage.images` al formato de
 su API. Son textos en base64; `image_media_type` (en `llm/models.py`) dice si
 cada uno es JPEG o PNG.
 
+## Freno de gastos
+
+Un solo tope para todo lo que cobra: el modelo de lenguaje y la voz de Fish Audio. Se
+pone en `.env`, en pesos, y se cambia reiniciando Shoko:
+
+```bash
+ASUNA_BUDGET__MONTHLY_LIMIT_MXN=2000   # unos 100 USD
+```
+
+- **Al llegar se detiene sola.** No sale ninguna llamada más, ni del modelo ni de la voz,
+  hasta el día 1. Lo que no usa la nube (recordatorios, notas guardadas) sigue igual.
+- **Avisa antes**, una vez, al pasar del 80 % (`ASUNA_BUDGET__WARN_RATIO`).
+- **No se queda muda:** explica por qué dejó de contestar y cuándo vuelve. Los textos son
+  fijos y están en `core/limit_notices.py`, para llevarlos ya grabados donde hable.
+- **Un error no se acaba el mes en un día:** hay un tope diario, la décima parte del
+  mensual si no pones `ASUNA_BUDGET__DAILY_LIMIT_MXN`.
+- `asuna gastos` enseña cuánto va y cuánto fue de voz.
+
+La voz se cuenta antes de enviarla, así que nunca pasa del tope. Lo que cuesta una
+respuesta del modelo no se sabe hasta que termina: la última puede pasarse por lo que
+cueste ella sola, normalmente centavos. Una llamada cortada a medias se cuenta de más, porque el
+proveedor puede cobrarla.
+
+Cada instalación cuenta solo lo suyo, y la voz que la app del iPhone pide con su propia
+clave no pasa por aquí. Por eso conviene poner también un tope en cada proveedor, que
+vale para todos los equipos a la vez:
+
+- El modelo: el límite de gasto de tu cuenta, con la recarga automática apagada. En
+  Claude está [aquí](https://platform.claude.com/spending/spend-limits).
+- Fish Audio: el límite de gasto de la clave, al crearla o editarla.
+
+Las tarifas están en `config/defaults.yaml`, con su fuente y su fecha. Si un proveedor
+cambia de precio, se corrige ahí. Un modelo sin tarifa no se usa.
+
 ## Estructura
 
 | Ruta | Contenido |

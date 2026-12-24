@@ -15,7 +15,7 @@ import pytest
 from cryptography.fernet import Fernet
 
 from asuna.config.hands import HandsSettings
-from asuna.hands import intent
+from asuna.hands import intent, recipes
 from asuna.hands.capability import HandsCapability
 from asuna.hands.journal import HandsJournal
 from asuna.hands.models import (
@@ -23,6 +23,7 @@ from asuna.hands.models import (
 )
 from asuna.hands.policy import HandsPolicy
 from asuna.hands.service import HandsPorts, HandsService, ProposalBusy, TaskBusy
+from asuna.llm.budget import BudgetExceededError
 from asuna.security.crypto import FieldCrypto
 from asuna.storage.db import Database
 from asuna.storage.migrations_runner import apply_migrations
@@ -100,6 +101,20 @@ async def test_first_run_open_type_verify_completes_with_verified_claims(db):
     assert tools[0] == "desktop.open_app" and "desktop.type" in tools
     assert all(s.status in (StepStatus.VERIFIED, StepStatus.OBSERVED) for s in final.steps)
     assert desktop.guard["watch_input"] is True  # pausa ante intervención armada
+
+
+async def test_spending_limit_is_explained_instead_of_an_internal_failure(db, monkeypatch):
+    async def out_of_money(*_):
+        raise BudgetExceededError("agotado")
+
+    monkeypatch.setattr(recipes, "run_spec", out_of_money)
+    service, _ = make_service(db)
+    spec = spec_of("Abre la aplicación de prueba y escribe «Hola, Shoko»")
+    proposal = await service.propose(SESSION, spec, scope_for(spec), "Abrir y escribir")
+    await service.accept(proposal.task_id)
+    final = await wait_final(service, proposal.task_id)
+    assert final.state is TaskState.FAILED
+    assert "freno de gastos" in final.report
 
 
 async def test_user_intervention_pauses_and_resume_types_only_the_rest(db):

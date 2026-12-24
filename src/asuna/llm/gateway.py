@@ -15,19 +15,24 @@ proveedor activo.
 Presupuesto (opcional, por inyección): antes de llamar al proveedor se hace
 un preflight; agotado el presupuesto, la llamada NO ocurre y se propaga
 `BudgetExceededError`. En advertencia (≥80 %) la llamada procede y solo se
-emite un evento seguro. El uso se registra exactamente una vez, únicamente
-tras una respuesta exitosa: errores, timeouts y peticiones inválidas no
-generan cargos. El ciclo preflight → proveedor → registro se serializa con
-la sección crítica del PROPIO BudgetService (`exclusive()`), compartida por
-todos los gateways que usen ese servicio: dos gateways no pueden aprobar a
-la vez un presupuesto que alcanza para una sola llamada. El `async with`
-garantiza la liberación también ante error, timeout o fallo del registro.
+emite un evento seguro. El uso se registra exactamente una vez: con las
+cifras reales si el proveedor respondió, o con una cuenta prudente si la
+llamada se cortó a medias (timeout, cancelación o red caída), porque el
+proveedor puede cobrarla igual y un gasto sin apuntar haría que el tope no
+cortara. Los errores que el proveedor devuelve de entrada y los fallos de
+conexión no se cobran ni se apuntan.
+
+El ciclo preflight → proveedor → registro se serializa con la sección crítica
+del PROPIO BudgetService (`exclusive()`), compartida por todos los gateways
+que usen ese servicio: dos gateways no pueden aprobar a la vez un presupuesto
+que alcanza para una sola llamada. El `async with` garantiza la liberación
+también ante error, timeout o fallo del registro.
 Nota honesta (ver budget.py): sin reserva previa del costo estimado, el
 límite impide iniciar llamadas nuevas con presupuesto agotado, pero una
-llamada ya iniciada puede superar el límite con su costo final. En este bloque la degradación consiste en impedir nuevas
-llamadas con ese error tipado; el futuro orquestador convertirá ese estado
-en una respuesta local mediante plantillas, sin consumir API. Sin
-presupuesto inyectado, el gateway funciona igual (pruebas unitarias
+llamada ya iniciada puede superar el límite con su costo final. La
+degradación consiste en impedir nuevas llamadas con ese error tipado; cada
+interfaz lo explica con un aviso fijo (core/limit_notices.py), sin consumir
+API. Sin presupuesto inyectado, el gateway funciona igual (pruebas unitarias
 aisladas).
 """
 
@@ -175,12 +180,27 @@ class LLMGateway:
                     snapshot.monthly_spent_mxn,
                     snapshot.monthly_limit_mxn,
                 )
+            writing = False
+
+            def watched(text: str) -> None:
+                nonlocal writing
+                writing = True
+                on_text(text)
+
             try:
-                response = await self._call_provider(request, effective_timeout, on_text)
-            except LLMInvalidResponseError as error:
-                # Contenido inservible pero uso YA consumido: se contabiliza
-                # exactamente una vez antes de propagar el error.
-                await self._record_consumed_usage(error)
+                response = await self._call_provider(
+                    request, effective_timeout, None if on_text is None else watched)
+            except LLMError as error:
+                if isinstance(error, LLMInvalidResponseError) and error.usage is not None:
+                    # Contenido inservible pero uso YA consumido: se contabiliza
+                    # exactamente una vez antes de propagar el error.
+                    await self._record_consumed_usage(error)
+                elif writing or isinstance(error, LLMTimeoutError):
+                    await self._record_uncertain_call(request)
+                raise
+            except asyncio.CancelledError:
+                # El registro termina aunque quien canceló ya no espere.
+                await asyncio.shield(self._record_uncertain_call(request))
                 raise
             try:
                 response = self._apply_cost(response)
@@ -286,6 +306,28 @@ class LLMGateway:
             # El registro falló: record_usage ya dejó el presupuesto en
             # fail-closed; el error de respuesta inválida sigue mandando.
             return
+
+    async def _record_uncertain_call(self, request: LLMRequest) -> None:
+        """Apunta una llamada cortada a medias. Nunca reemplaza al error que
+        la cortó; sin calculador el proveedor no factura y no hay cargo."""
+        assert self._budget is not None
+        if self._cost_calculator is None:
+            return
+        try:
+            await self._budget.record_usage(
+                self._cost_calculator.worst_case_for(request),
+                provider=self._provider.name,
+                model=self._cost_calculator.configured_model,
+            )
+        except asyncio.CancelledError:
+            raise
+        except BudgetError:
+            # record_usage ya dejó el presupuesto en fail-closed.
+            return
+        logger.warning(
+            "Llamada a %s cortada a medias: se apuntó con una cuenta prudente.",
+            self._provider.name,
+        )
 
     async def _call_provider(
         self, request: LLMRequest, effective_timeout: float,

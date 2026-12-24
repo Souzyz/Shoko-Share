@@ -50,7 +50,7 @@ class TestConfiguredDefaults:
 
     def test_pricing_defaults_from_yaml(self) -> None:
         settings = AsunaSettings(_env_file=None)  # type: ignore[call-arg]
-        assert settings.pricing.version == "openai-2026-07-20"
+        assert settings.pricing.version == "openai-2026-07-20_claude-fish-2026-12-24"
         assert settings.pricing.usd_to_mxn == 20.0
         for model in (SNAPSHOT, ALIAS):
             rates = settings.pricing.models[model]
