@@ -27,7 +27,8 @@ from asuna.shared_memory.models import (
     Thing, outer_id,
 )
 from asuna.shared_memory.store import SharedStore
-from asuna.shared_memory.today import today
+from asuna.shared_memory.today import coming, today
+from asuna.storage.timefmt import utc_now
 
 logger = logging.getLogger(__name__)
 
@@ -97,6 +98,7 @@ def add_memory_routes(
     ya debe conocer los aparatos (`Door.devices`)."""
     door: Door = app.state.door
     door.features["memory"] = True
+    door.week = lambda: coming(store, utc_now(), ZoneInfo(timezone_name))
 
     def mine(work: Callable[[Request, Device], Awaitable[Response | dict]], shares: bool = True):
         """Una ruta para aparatos con clave propia. Con `shares`, no para el farol."""

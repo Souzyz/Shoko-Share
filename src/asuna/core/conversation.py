@@ -1864,6 +1864,7 @@ class ConversationService:
             web_reference=web_result.reference() if web_result is not None else None,
             pdf_reference=pdf_result.reference() if pdf_result is not None else None,
             screen_reference=screen_reference,
+            phone_reference=phone.reference(moment, snapshot.turns) if phone is not None else (),
             )
         )
 

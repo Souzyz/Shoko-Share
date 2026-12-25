@@ -155,6 +155,17 @@ class TestContadores:
         assert s.duplicate_source_messages == 0 and s.messages_with_repeated_text == 0
         assert s.total_chars <= s.budget_total_chars and s.remaining_chars >= 0
 
+    @pytest.mark.parametrize("libres, llega", [(4000, "hora y semana"), (200, "hora"), (40, "")])
+    def test_la_hora_va_antes_que_la_semana_si_no_caben(self, libres: int, llega: str) -> None:
+        usados = construir(max_total_chars=9000)[2].total_chars
+        hora, semana = "Ahora es viernes.", "Física. " * 40 + REFERENCE_DATA_OPEN
+        _, messages, s = construir(max_total_chars=usados + libres, phone_reference=(hora, semana))
+        dicho = messages[0].content if len(messages) == 2 else ""
+        assert (hora in dicho, "Física" in dicho) == ("hora" in llega, "semana" in llega)
+        assert s.phone_reference_chars == len(dicho) and s.truncated is ("semana" not in llega)
+        assert dicho.count(REFERENCE_DATA_OPEN) == bool(llega), "lo que escribieron otros no se sale de los datos"
+        assert messages[-1].content == "mensaje actual"
+
     def test_stats_solo_enteros_y_booleanos(self) -> None:
         _, _, s = construir(snapshot=snapshot(2, summary="resumen secreto"), working_records=[registro("nota secreta")])
         volcado = s.model_dump()

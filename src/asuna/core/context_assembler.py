@@ -500,6 +500,7 @@ class ContextStats(BaseModel):
     pdf_reference_chars: int = 0
     screen_reference_chars: int = 0
     screen_reference_truncated: bool = False
+    phone_reference_chars: int = 0
     reference_first: bool
     messages_n: int
     total_chars: int
@@ -559,6 +560,7 @@ def build_conversation_prompt_with_context(
     web_reference: str | None = None,
     pdf_reference: str | None = None,
     screen_reference: str | None = None,
+    phone_reference: Sequence[str] = (),
 ) -> tuple[str, list[ChatMessage], ContextStats, tuple[tuple[str, int], ...]]:
     """Construye la petición completa bajo un presupuesto TOTAL real.
 
@@ -615,6 +617,9 @@ def build_conversation_prompt_with_context(
         screen_message, screen_cut = _bounded_screen_message(screen_reference, min(5000, remaining))
         remaining -= len(screen_message or "")
 
+    phone_message, phone_cut = _phone_message(phone_reference, remaining)
+    remaining -= len(phone_message or "")
+
     # Historial: unidades completas, de la más reciente hacia atrás.
     session_budget = min(max_session_chars, remaining)
     selected_units: list[tuple[SessionTurn, ...]] = []
@@ -666,6 +671,9 @@ def build_conversation_prompt_with_context(
     if screen_message is not None:
         messages.append(ChatMessage(role="user", content=screen_message))
         origenes.append(("pantalla", 0))
+    if phone_message is not None:
+        messages.append(ChatMessage(role="user", content=phone_message))
+        origenes.append(("telefono", 0))
     for indice, unit in enumerate(selected_units):
         for posicion, turn in enumerate(unit):
             messages.append(ChatMessage(role=turn.role, content=turn.content))
@@ -718,6 +726,7 @@ def build_conversation_prompt_with_context(
         pdf_reference_chars=len(pdf_message or ""),
         screen_reference_chars=len(screen_message or ""),
         screen_reference_truncated=screen_cut,
+        phone_reference_chars=len(phone_message or ""),
         reference_first=(reference_message is None) or (messages[0].content == reference_message),
         messages_n=len(messages),
         total_chars=total,
@@ -726,6 +735,7 @@ def build_conversation_prompt_with_context(
         messages_with_repeated_text=texto_repetido,
         truncated=(
             screen_cut
+            or phone_cut
             or len(selected_units) < len(all_units)
             or (summary_present and not summary_included)
             or working_included < len(working_records)
@@ -738,6 +748,17 @@ def build_conversation_prompt_with_context(
     # `ContextStats` —público y declarado sin ids—; tampoco por estado de
     # módulo, que dos turnos en vuelo podrían pisarse.
     return system_block, messages, stats, referencia.revisions
+
+
+def _phone_message(pieces: Sequence[str], budget: int) -> tuple[str | None, bool]:
+    """La hora y la semana, en ese orden: si no caben las dos, va la primera. Ayudan,
+    pero no son indispensables: la pregunta puede seguir sin ellas."""
+    for count in range(len(pieces), 0, -1):
+        text = _sanitize_delimiters("\n\n".join(pieces[:count]))
+        message = f"{REFERENCE_DATA_OPEN}\n{text}\n{REFERENCE_DATA_CLOSE}"
+        if len(message) <= budget:
+            return message, count < len(pieces)
+    return None, bool(pieces)
 
 
 def _bounded_screen_message(reference: str, budget: int) -> tuple[str | None, bool]:

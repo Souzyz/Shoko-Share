@@ -52,6 +52,10 @@ Con `"company": true`, porque alguien más va a oír la respuesta, Shoko no dice
 Lo que contesta sin usar el modelo trae `"fixed": true`: puede leer recuerdos, así que con
 alguien más no se dice en voz alta.
 
+Con cada pregunta el modelo recibe qué hora es (en `ASUNA_TIMEZONE`), de qué día son los
+mensajes anteriores y lo que sigue en su semana, si el iPhone ya la mandó. La semana no se
+manda con `"company": true`.
+
 ### Lo que recuerda
 
 | Ruta | Qué hace |

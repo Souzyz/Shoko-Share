@@ -6,6 +6,8 @@ from __future__ import annotations
 import base64
 import uuid
 from contextlib import asynccontextmanager
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 import httpx
 import pytest
@@ -13,6 +15,7 @@ from cryptography.fernet import Fernet
 
 from asuna.app import build_app
 from asuna.config.settings import AsunaSettings
+from asuna.core.dates import in_words
 from asuna.core.memory.models import MemoryClass
 from asuna.interfaces.api.glasses import CAPTURES_PATH, HEALTH_PATH, create_glasses_app
 from asuna.interfaces.api.shoko import (
@@ -28,13 +31,14 @@ from test_conversation import persona_dir  # noqa: F401
 from test_presentation_facade import save
 
 TOKEN = "k" * 43
+MERIDA = ZoneInfo("America/Merida")
 
 
 class Telefono:
     """Lo que hace la app, con nombres cortos."""
 
-    def __init__(self, http: httpx.AsyncClient, app, provider: FakeProvider) -> None:
-        self.http, self.app, self.provider = http, app, provider
+    def __init__(self, http: httpx.AsyncClient, app, provider: FakeProvider, door) -> None:
+        self.http, self.app, self.provider, self.door = http, app, provider, door
 
     async def dice(self, text: str, **extra) -> dict:
         response = await self.http.post(
@@ -65,13 +69,13 @@ def telefono(tmp_path, persona_dir):  # noqa: F811
         service = create_glasses_app(app.conversation, settings.glasses)
         add_shoko_routes(
             service, app.conversation, PresentationFacade.from_app(app),
-            settings.glasses.session_id, memories=app.memory_service is not None)
+            settings.glasses.session_id, memories=app.memory_service is not None, zone=MERIDA)
         try:
             async with httpx.AsyncClient(
                 transport=httpx.ASGITransport(app=service), base_url="http://shoko",
                 headers={"Authorization": f"Bearer {TOKEN}"},
             ) as http:
-                yield Telefono(http, app, provider)
+                yield Telefono(http, app, provider, service.state.door)
         finally:
             await app.close()
     return abrir
@@ -128,6 +132,44 @@ async def test_un_si_sin_nada_pendiente_no_dice_que_guardo(telefono):
         assert "Ya recuerdo algo igual" in (await t.dice("Recuerda que mi casillero es el 204"))["text"]
         assert (await t.dice("Sí, guárdalo"))["text"] == nada
         assert t.provider.call_count == 0 and len(await t.recuerdos()) == 1
+
+
+async def test_sabe_que_hora_es_y_de_cuando_es_cada_mensaje(telefono):
+    async with telefono() as t:
+        ahora = datetime.now(timezone.utc)
+        await t.app.session.append_exchange(
+            "gafas", "mañana tengo examen", "Suerte.", at=ahora - timedelta(days=1))
+        await t.dice("¿y entonces?")
+        await t.dice("¿a qué hora?")
+        antes, despues = (r.messages[0].content for r in t.provider.captured_requests)
+        aqui = ahora.astimezone(MERIDA)
+        assert f"Ahora es {in_words(aqui)} de {aqui.year}, {aqui:%H:}" in antes
+        assert f"El mensaje anterior es del {in_words(aqui - timedelta(days=1))}." in antes
+        assert "solo los últimos 2 son de hoy" in despues
+
+
+async def test_sabe_su_semana_pero_no_la_manda_si_hay_alguien_mas(telefono):
+    async def semana():
+        return "Viernes 8 de enero\n- 09:00 a 11:00, Física, salón 204."
+
+    async with telefono() as t:
+        t.door.week = semana
+        await t.dice("¿me da tiempo de un café?")
+        await t.dice("¿y ahora?", company=True)
+        con, sin = (" ".join(m.content for m in r.messages) for r in t.provider.captured_requests)
+        assert "Física, salón 204" in con and "Física" not in sin
+        assert "Ahora es" in con and "Ahora es" in sin
+        datos = next(m for m in t.provider.captured_requests[0].messages if "Física" in m.content)
+        assert datos.content.startswith("<datos_de_referencia>"), "son datos, no instrucciones"
+
+
+async def test_si_su_semana_falla_se_puede_platicar(telefono):
+    async def rota():
+        raise RuntimeError("no se pudo abrir")
+
+    async with telefono("Hola.") as t:
+        t.door.week = rota
+        assert (await t.dice("hola"))["text"] == "Hola."
 
 
 async def test_reintentar_no_vuelve_a_preguntar(telefono):

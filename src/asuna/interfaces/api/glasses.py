@@ -137,6 +137,8 @@ class Door:
         self.devices: Devices | None = None
         # Quien espera un cambio deja de esperar cuando el servidor se apaga.
         self.is_closing: Callable[[], bool] = lambda: False
+        # Las clases y entregas de estos días, si el iPhone ya las mandó.
+        self.week: Callable[[], Awaitable[str | None]] | None = None
         self._expected = b"Bearer " + token.get_secret_value().encode("ascii")
         self.ledger = CaptureLedger()
         # Lo que `/estado` anuncia además de las fotos; cada grupo de rutas añade lo suyo.

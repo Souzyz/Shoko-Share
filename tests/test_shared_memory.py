@@ -10,6 +10,7 @@ import sqlite3
 import uuid
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
+from zoneinfo import ZoneInfo
 
 import httpx
 import pytest
@@ -23,8 +24,9 @@ from asuna.interfaces.api.memoria import PREFIX, add_memory_routes
 from asuna.app import build_memory_stack
 from asuna.security.secrets import MasterKey
 from asuna.shared_memory.composition import build_shared_memory
-from asuna.shared_memory.models import DeviceKind, Kind, to_millis
+from asuna.shared_memory.models import DeviceKind, Kind, from_millis, to_millis
 from asuna.shared_memory.peer import Peer, PeerError
+from asuna.shared_memory.today import coming
 from asuna.storage.db import Database
 from asuna.storage.migrations_runner import apply_migrations
 
@@ -486,6 +488,22 @@ async def test_hoy_sale_de_lo_que_manda_el_iphone(mundo):
     assert said["entregas"] == [{"id": "t", "nombre": "Reporte", "materia": "Física",
                                  "para": "2027-01-08T17:00:00-06:00", "hecha": False}]
     assert said["gafas"] == {"puestas": True, "visto": "2027-01-07T08:00:00-06:00"}
+
+    async def coming_at(day: int, hour: int) -> str | None:
+        return await coming(
+            mundo.pi.shared.store, from_millis(at(day, hour)), ZoneInfo("America/Merida"))
+
+    assert await coming_at(7, 17) == (
+        "Lo que sigue en la semana del usuario, según su iPhone el jueves 7 de enero a las 08:00:\n"
+        "Viernes 8 de enero\n"
+        "- 09:00 a 11:00, Física, salón 204. Sale de casa a las 08:00.\n"
+        "- 11:00 a 12:00, Cálculo. Cancelada.\n"
+        "- 17:00, entrega: Reporte (Física). Pendiente.\n"
+        "Sábado 9 de enero\n"
+        "- 09:00 a 11:00, Física.")
+    assert "Reporte" not in await coming_at(8, 17), "lo que ya pasó no estorba"
+    assert "ni clases ni entregas" in await coming_at(9, 12)
+    assert await coming_at(11, 9) is None, "con días sin noticias no se confía"
 
 
 # --- La PC ------------------------------------------------------------------------------

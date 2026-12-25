@@ -2,7 +2,12 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from datetime import datetime, tzinfo
+
+from asuna.core.dates import in_words
+from asuna.core.session import SessionTurn
 
 # Va en el bloque `system` del turno, presupuestado con la Persona.
 SPOKEN_POLICY = (
@@ -23,7 +28,32 @@ class PhoneTurn:
     spoken: bool = False
     # Alguien más la oye: nada privado, aunque lo pida.
     company: bool = False
+    # Dónde vive: con eso el modelo sabe qué hora es y de cuándo es cada mensaje.
+    zone: tzinfo | None = None
+    # Sus clases y entregas de estos días. Son datos: los nombres los escribieron otros.
+    week: str | None = field(default=None, repr=False)
 
     @property
     def policy(self) -> str:
         return (SPOKEN_POLICY if self.spoken else "") + (COMPANY_POLICY if self.company else "")
+
+    def reference(self, now: datetime, turns: Sequence[SessionTurn]) -> tuple[str, ...]:
+        """Lo que hay que saber para contestarle, de lo más a lo menos importante. Va entre
+        los datos y no en `system`: la hora cambia a cada rato, y ahí le quitaría al
+        proveedor lo que ya tiene en caché."""
+        return tuple(text for text in (self._clock(now, turns), self.week) if text)
+
+    def _clock(self, now: datetime, turns: Sequence[SessionTurn]) -> str:
+        """Qué hora es allá, y cuáles de los mensajes anteriores ya no son de hoy."""
+        if self.zone is None:
+            return ""
+        here = now.astimezone(self.zone)
+        text = f"Ahora es {in_words(here)} de {here.year}, {here:%H:%M}, donde vive el usuario."
+        older = sum(turn.at.astimezone(self.zone).date() != here.date() for turn in turns)
+        if not older:
+            return text
+        if recent := len(turns) - older:
+            text += f" De los mensajes anteriores, solo los últimos {recent} son de hoy."
+        else:
+            text += f" El mensaje anterior es del {in_words(turns[-1].at.astimezone(self.zone))}."
+        return text + " En los que no son de hoy, «hoy» y «mañana» hablan de su propio día."

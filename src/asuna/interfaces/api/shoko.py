@@ -14,7 +14,9 @@ Reglas, además de las de `glasses`:
 from __future__ import annotations
 
 import hashlib
+import logging
 from collections.abc import Awaitable, Callable
+from datetime import tzinfo
 from typing import TypeVar
 from uuid import UUID
 
@@ -30,6 +32,8 @@ from asuna.interfaces.presentation.dtos import MemoryProposalDTO
 from asuna.interfaces.presentation.facade import PresentationFacade
 from asuna.interfaces.presentation.refs import CandidateRef, PendingActionRef
 from asuna.interfaces.presentation.results import CommandStatus
+
+logger = logging.getLogger(__name__)
 
 MESSAGES_PATH = "/v1/shoko/mensajes"
 PROPOSALS_PATH = "/v1/shoko/propuestas"
@@ -144,16 +148,28 @@ def add_shoko_routes(
     session_id: str,
     *,
     memories: bool,
+    zone: tzinfo | None = None,
 ) -> None:
-    """Añade el chat y los recuerdos al servicio de `create_glasses_app`."""
+    """Añade el chat y los recuerdos al servicio de `create_glasses_app`. Con
+    `zone`, la hora de la casa, el modelo sabe qué hora es."""
     door: Door = app.state.door
     door.features.update(chat=True, memories=memories)
+
+    async def week() -> str | None:
+        try:
+            return await door.week() if door.week is not None else None
+        except Exception as error:  # noqa: BLE001 - sin su semana también se puede platicar
+            logger.warning("No se pudo leer la semana (%s).", type(error).__name__)
+            return None
 
     async def talk(message: Message) -> dict:
         reply = await conversation.handle(
             session_id, message.text,
-            phone=PhoneTurn(suggest_memory=message.suggest_memory, spoken=message.spoken,
-                            company=message.company))
+            phone=PhoneTurn(
+                suggest_memory=message.suggest_memory, spoken=message.spoken,
+                company=message.company, zone=zone,
+                # Con alguien más no se manda: lo que el modelo no sabe no lo puede decir.
+                week=None if message.company else await week()))
         content = {
             "status": "ok" if reply.complete else "incompleta",
             "text": reply.text,

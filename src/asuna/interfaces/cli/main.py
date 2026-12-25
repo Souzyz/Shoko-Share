@@ -28,6 +28,7 @@ import secrets
 import sys
 import uuid
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from pydantic import ValidationError
 
@@ -795,7 +796,7 @@ async def run_glasses(settings: AsunaSettings) -> int:
     facade = PresentationFacade.from_app(app)
     add_shoko_routes(
         service, app.conversation, facade, glasses.session_id,
-        memories=app.memory_service is not None)
+        memories=app.memory_service is not None, zone=ZoneInfo(settings.timezone))
     add_spending_routes(service, facade, settings.pricing)
     if key is not None:
         from asuna.interfaces.api.memoria import add_memory_routes
