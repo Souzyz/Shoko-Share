@@ -48,9 +48,9 @@ from __future__ import annotations
 import asyncio
 import enum
 import logging
-from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from dataclasses import dataclass
 from types import MappingProxyType
 
@@ -139,10 +139,11 @@ from asuna.core.scope_guard import (
     ViolationType,
 )
 from asuna.core.scope_templates import render_decision, render_template
-from asuna.core.session import SessionError, SessionService
+from asuna.core.session import SessionError, SessionService, SessionTurn
 from asuna.hands.models import HandsEvidence
 from asuna.llm.gateway import LLMGateway, UsageRecordingError
 from asuna.llm.models import UsageMetadata
+from asuna.llm.routing import goes_on, need_of
 from asuna.memory.store import WorkingMemoryService
 from asuna.persona.loader import PersonaLoader
 from asuna.storage.timefmt import utc_now
@@ -600,6 +601,16 @@ class ConversationReply(BaseModel):
     # detener, decidir…). No es el resultado de la tarea: ese sale del diario.
     hands_evidence: tuple[HandsEvidence, ...] = ()
     hands_task_id: str | None = None
+
+
+# Lo de hace más rato ya es otra plática.
+_SAME_TALK = timedelta(minutes=15)
+
+
+def _just_asked(turns: Sequence[SessionTurn], now: datetime) -> list[str]:
+    """Sus últimas preguntas de esta plática, de la más vieja a la más nueva."""
+    return [turn.content for turn in turns
+            if turn.role == "user" and now - turn.at <= _SAME_TALK][-3:]
 
 
 class ConversationService:
@@ -1836,6 +1847,12 @@ class ConversationService:
             )
         )
 
+        before = _just_asked(snapshot.turns, moment)
+        notes = None
+        if phone is not None and phone.find_notes is not None:
+            # «¿Y cómo funciona?» habla de lo que acaba de preguntar.
+            notes = await phone.find_notes(" ".join([*before[-1:], cleaned_text]) if goes_on(cleaned_text) else cleaned_text)
+
         # Petición completa bajo presupuesto TOTAL: system (Persona +
         # presencia candidata + capacidades + política) + datos de referencia
         # + historial + mensaje actual. Si los obligatorios y el mensaje
@@ -1864,7 +1881,7 @@ class ConversationService:
             web_reference=web_result.reference() if web_result is not None else None,
             pdf_reference=pdf_result.reference() if pdf_result is not None else None,
             screen_reference=screen_reference,
-            phone_reference=phone.reference(moment, snapshot.turns) if phone is not None else (),
+            phone_reference=phone.reference(moment, snapshot.turns, notes) if phone is not None else (),
             )
         )
 
@@ -1873,13 +1890,16 @@ class ConversationService:
             messages[-1] = messages[-1].model_copy(update={"images": (glasses.photo,)})
             gateway = self._photo_gateway
 
+        need = need_of(cleaned_text, before,
+                       photo=glasses is not None and glasses.photo is not None,
+                       study=task is not None or pdf_result is not None)
         usage_recorded = True
         accounting_error: str | None = None
         # Web answers are admitted after final review + source normalization.
         admission = SpeechAdmission(on_speech, self._scope_guard) if on_speech is not None and web_result is None and pdf_result is None and not offer_web else None
         try:
             response = await gateway.complete(
-                system=system_block, messages=messages, tools_declared=tools,
+                system=system_block, messages=messages, tools_declared=tools, need=need,
                 **({"on_text": admission.push} if admission is not None else {}),
             )
         except UsageRecordingError as error:

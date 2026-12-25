@@ -41,7 +41,7 @@ class DeviceKind(str, enum.Enum):
 
 
 class Kind(str, enum.Enum):
-    """Lo que se comparte. Lo que no está aquí no entra: ni la plática con otras
+    """Lo que se comparte. Lo que no está aquí no entra: ni las pláticas con otras
     personas, ni el audio de las clases, ni claves o sesiones."""
 
     KEEPSAKE = "keepsake"
@@ -57,6 +57,11 @@ class Kind(str, enum.Enum):
     MISS = "miss"
     # Quién contestó cada mensaje, por día y por lugar. Solo cuentas.
     ANSWERS = "answers"
+    # Lo que platicó con Shoko en un aparato, por día. Lo que cita chats de otras
+    # personas se queda donde está.
+    TALK = "talk"
+    # Los exámenes que apuntó en la Mac.
+    EXAMS = "exams"
     PLAN = "plan"
     SCHOOL = "school"
     PHONE = "phone"

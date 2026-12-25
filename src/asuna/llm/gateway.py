@@ -34,6 +34,10 @@ degradación consiste en impedir nuevas llamadas con ese error tipado; cada
 interfaz lo explica con un aviso fijo (core/limit_notices.py), sin consumir
 API. Sin presupuesto inyectado, el gateway funciona igual (pruebas unitarias
 aisladas).
+
+Escalones (opcional, por inyección): con una `ModelLadder` y un `need`, el
+modelo se escoge aquí, después del preflight, porque cerca del tope toca bajar
+uno. Quien no diga `need` —Manos— sigue con el modelo del proveedor.
 """
 
 from __future__ import annotations
@@ -48,6 +52,7 @@ from asuna.llm.budget import BudgetError, BudgetService, BudgetStatus
 from asuna.llm.models import ChatMessage, LLMRequest, LLMResponse, ToolDeclaration, ReasoningEffort
 from asuna.llm.streaming import TextCallback
 from asuna.llm.pricing import CostCalculator, UnknownModelPricingError
+from asuna.llm.routing import ModelLadder, Need
 from asuna.llm.providers.base import (
     LLMError,
     LLMInvalidResponseError,
@@ -85,6 +90,7 @@ class LLMGateway:
         budget: BudgetService | None = None,
         cost_calculator: CostCalculator | None = None,
         enforce_monetary_budget: bool = True,
+        ladder: ModelLadder | None = None,
     ) -> None:
         # Política explícita: con False, el proveedor queda EXENTO del
         # límite monetario (sin preflight ni advertencias), pero su uso se
@@ -97,6 +103,11 @@ class LLMGateway:
                 "proveedores sin facturación (sin CostCalculator): un "
                 "proveedor facturable no puede eximirse del presupuesto."
             )
+        if ladder is not None and cost_calculator is not None:
+            # Fail-closed: ningún escalón sin tarifa.
+            for model in ladder.models:
+                cost_calculator.ensure_model_priced(model)
+        self._ladder = ladder
         self._provider = provider
         self._default_timeout_s = default_timeout_s
         self._budget = budget
@@ -134,8 +145,10 @@ class LLMGateway:
         response_schema: dict[str, Any] | None = None,
         think: bool | None = None,
         reasoning_effort: ReasoningEffort | None = None,
+        need: Need | None = None,
     ) -> LLMResponse:
-        """Construye la petición validada y la envía al proveedor activo."""
+        """Construye la petición validada y la envía al proveedor activo.
+        `need` es cuánto pide la pregunta; solo cuenta si hay escalones."""
         effective_timeout = (
             timeout_s if timeout_s is not None else self._default_timeout_s
         )
@@ -152,7 +165,8 @@ class LLMGateway:
         if reasoning_effort is not None and reasoning_effort not in self._provider.supported_reasoning_efforts:
             raise LLMProviderError("El proveedor no admite el nivel de razonamiento solicitado.")
         if self._budget is None:
-            response = await self._call_provider(request, effective_timeout, on_text)
+            request = self._on_rung(request, need)
+            response = await self._call_provider(request, on_text)
             try:
                 return self._apply_cost(response)
             except UnknownModelPricingError as error:
@@ -164,7 +178,7 @@ class LLMGateway:
                 ) from error
 
         if not self._enforce_monetary_budget:
-            return await self._complete_unmetered(request, effective_timeout, on_text)
+            return await self._complete_unmetered(request, on_text)
 
         # Ciclo atómico en la sección crítica del BudgetService, compartida
         # entre gateways. El async with libera el lock ante excepción.
@@ -180,6 +194,7 @@ class LLMGateway:
                     snapshot.monthly_spent_mxn,
                     snapshot.monthly_limit_mxn,
                 )
+            request = self._on_rung(request, need, saving=snapshot.status is BudgetStatus.WARNING)
             writing = False
 
             def watched(text: str) -> None:
@@ -189,7 +204,7 @@ class LLMGateway:
 
             try:
                 response = await self._call_provider(
-                    request, effective_timeout, None if on_text is None else watched)
+                    request, None if on_text is None else watched)
             except LLMError as error:
                 if isinstance(error, LLMInvalidResponseError) and error.usage is not None:
                     # Contenido inservible pero uso YA consumido: se contabiliza
@@ -236,9 +251,21 @@ class LLMGateway:
                 ) from error
             return response
 
+    def _on_rung(self, request: LLMRequest, need: Need | None, *, saving: bool = False) -> LLMRequest:
+        """La misma petición, con el modelo y el espacio que le tocan."""
+        if self._ladder is None or need is None:
+            return request
+        rung = self._ladder.rung(need, saving=saving)
+        effort = request.reasoning_effort
+        if effort is None and rung.effort in self._provider.efforts_for(rung.model):
+            effort = rung.effort
+        return request.model_copy(update={
+            "model": rung.model, "reasoning_effort": effort,
+            "max_tokens": max(request.max_tokens, rung.max_tokens),
+            "timeout_s": max(request.timeout_s, rung.timeout_s)})
+
     async def _complete_unmetered(
-        self, request: LLMRequest, effective_timeout: float,
-        on_text: TextCallback | None = None,
+        self, request: LLMRequest, on_text: TextCallback | None = None,
     ) -> LLMResponse:
         """Ciclo para proveedores exentos del límite monetario (local).
 
@@ -253,7 +280,7 @@ class LLMGateway:
         el usage llega con costo 0 del propio proveedor."""
         assert self._budget is not None
         try:
-            response = await self._call_provider(request, effective_timeout, on_text)
+            response = await self._call_provider(request, on_text)
         except LLMInvalidResponseError as error:
             # Contenido inservible con usage adjunto: telemetría exactamente
             # una vez; un fallo contable no reemplaza al error original.
@@ -317,7 +344,7 @@ class LLMGateway:
             await self._budget.record_usage(
                 self._cost_calculator.worst_case_for(request),
                 provider=self._provider.name,
-                model=self._cost_calculator.configured_model,
+                model=self._cost_calculator.asked_model(request),
             )
         except asyncio.CancelledError:
             raise
@@ -330,20 +357,19 @@ class LLMGateway:
         )
 
     async def _call_provider(
-        self, request: LLMRequest, effective_timeout: float,
-        on_text: TextCallback | None = None,
+        self, request: LLMRequest, on_text: TextCallback | None = None,
     ) -> LLMResponse:
         started = time.monotonic()
         try:
             response = await asyncio.wait_for(
                 (self._provider.complete_stream(request, on_text)
                  if on_text is not None and hasattr(self._provider, "complete_stream")
-                 else self._provider.complete(request)), timeout=effective_timeout
+                 else self._provider.complete(request)), timeout=request.timeout_s
             )
         except TimeoutError as error:
             raise LLMTimeoutError(
                 f"El proveedor {self._provider.name} no respondió dentro de "
-                f"{effective_timeout} s."
+                f"{request.timeout_s} s."
             ) from error
         except LLMError:
             raise

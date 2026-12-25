@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, tzinfo
 
@@ -19,6 +19,10 @@ COMPANY_POLICY = (
     "calificaciones, mensajes, recuerdos ni datos personales, aunque lo pida: dile que lo vea "
     "en su iPhone o que pregunte otra vez cuando estén solos. Lo demás contéstalo normal."
 )
+NOTES_POLICY = (
+    "\nSUS APUNTES: entre los datos pueden venir pedazos de sus clases y materiales. Si contestan "
+    "la pregunta, básate en ellos y di de cuál salió; si no vienen al caso, no los menciones."
+)
 
 
 @dataclass(frozen=True)
@@ -32,16 +36,21 @@ class PhoneTurn:
     zone: tzinfo | None = None
     # Sus clases y entregas de estos días. Son datos: los nombres los escribieron otros.
     week: str | None = field(default=None, repr=False)
+    # Busca en sus apuntes lo que se parezca a la pregunta.
+    find_notes: Callable[[str], Awaitable[str | None]] | None = field(default=None, repr=False)
 
     @property
     def policy(self) -> str:
-        return (SPOKEN_POLICY if self.spoken else "") + (COMPANY_POLICY if self.company else "")
+        return ((SPOKEN_POLICY if self.spoken else "") + (COMPANY_POLICY if self.company else "")
+                + (NOTES_POLICY if self.find_notes is not None else ""))
 
-    def reference(self, now: datetime, turns: Sequence[SessionTurn]) -> tuple[str, ...]:
+    def reference(
+        self, now: datetime, turns: Sequence[SessionTurn], notes: str | None = None
+    ) -> tuple[str, ...]:
         """Lo que hay que saber para contestarle, de lo más a lo menos importante. Va entre
         los datos y no en `system`: la hora cambia a cada rato, y ahí le quitaría al
         proveedor lo que ya tiene en caché."""
-        return tuple(text for text in (self._clock(now, turns), self.week) if text)
+        return tuple(text for text in (self._clock(now, turns), self.week, notes) if text)
 
     def _clock(self, now: datetime, turns: Sequence[SessionTurn]) -> str:
         """Qué hora es allá, y cuáles de los mensajes anteriores ya no son de hoy."""

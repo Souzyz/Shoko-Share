@@ -139,6 +139,8 @@ class Door:
         self.is_closing: Callable[[], bool] = lambda: False
         # Las clases y entregas de estos días, si el iPhone ya las mandó.
         self.week: Callable[[], Awaitable[str | None]] | None = None
+        # Busca en sus apuntes; también es de la memoria compartida.
+        self.notes: Callable[[str], Awaitable[str | None]] | None = None
         self._expected = b"Bearer " + token.get_secret_value().encode("ascii")
         self.ledger = CaptureLedger()
         # Lo que `/estado` anuncia además de las fotos; cada grupo de rutas añade lo suyo.

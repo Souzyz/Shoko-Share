@@ -118,8 +118,9 @@ class OpenAIProvider(LLMProvider):
         return OpenAIProvider(self._client, self._model, allow_images=True, owns_client=False)
 
     def _build_payload(self, request: LLMRequest) -> dict[str, Any]:
+        model = request.model or self._model
         payload: dict[str, Any] = {
-            "model": self._model,
+            "model": model,
             # Nunca almacenar la conversación en el historial del proveedor.
             "store": False,
             "instructions": request.system,
@@ -131,7 +132,7 @@ class OpenAIProvider(LLMProvider):
             "timeout": request.timeout_s,
         }
         if request.reasoning_effort is not None:
-            if request.reasoning_effort not in self.supported_reasoning_efforts:
+            if request.reasoning_effort not in self.efforts_for(model):
                 raise LLMProviderError("Este modelo no tiene habilitado ese nivel de razonamiento.")
             payload["reasoning"] = {"effort": request.reasoning_effort}
         for message, item in zip(request.messages, payload["input"]):
@@ -161,9 +162,12 @@ class OpenAIProvider(LLMProvider):
 
     @property
     def supported_reasoning_efforts(self) -> tuple[str, ...]:
-        # Verified against the configured model's official API contract. Do not
+        return self.efforts_for(self._model)
+
+    def efforts_for(self, model: str) -> tuple[str, ...]:
+        # Verified against each model's official API contract. Do not
         # send new parameters to unrelated/future models by guessing their name.
-        if self._model in ("gpt-5.4-mini", "gpt-5.4-mini-2026-03-17"):
+        if model in ("gpt-5.4-mini", "gpt-5.4-mini-2026-03-17"):
             return ("low", "medium", "high")
         return ()
 

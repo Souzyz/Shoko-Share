@@ -40,6 +40,7 @@ from asuna.security.secrets import (
 from asuna.llm.budget import BudgetService
 from asuna.llm.gateway import LLMGateway
 from asuna.llm.pricing import CostCalculator
+from asuna.llm.routing import ModelLadder
 from asuna.llm.providers.base import LLMProvider
 from asuna.llm.providers.fake import FakeProvider
 from asuna.llm.providers.local import LocalProvider
@@ -286,6 +287,13 @@ def build_cost_calculator(
     return CostCalculator(settings.pricing, settings.llm.model)
 
 
+def build_ladder(settings: AsunaSettings) -> ModelLadder | None:
+    llm = settings.llm
+    if llm.hard_model is None:
+        return None
+    return ModelLadder(llm.model, llm.hard_model, llm.best_model)
+
+
 @dataclass
 class AppContext:
     settings: AsunaSettings
@@ -363,6 +371,7 @@ async def build_app(
             provider if provider is not None else build_provider(settings)
         )
         calculator = build_cost_calculator(settings, active_provider)
+        ladder = build_ladder(settings)
         budget = BudgetService(
             UsageCostsRepo(db), settings.budget, settings.timezone,
             clock=budget_clock,
@@ -387,6 +396,7 @@ async def build_app(
             # telemetría de costo 0 sí se registra. Sin fallback: la
             # exención jamás redirige la llamada a otro proveedor.
             enforce_monetary_budget=active_provider.name != "local",
+            ladder=ladder,
         )
         # Investigación web con modelo local (decisión del usuario): solo cuando el
         # chat es openai se compone un proveedor local propio. Local y fake
@@ -500,7 +510,8 @@ async def build_app(
         photo_gateway = None
         if isinstance(active_provider, OpenAIProvider):
             photo_gateway = LLMGateway(active_provider.for_images(), budget=budget,
-                                       cost_calculator=calculator, default_timeout_s=default_timeout_s)
+                                       cost_calculator=calculator, default_timeout_s=default_timeout_s,
+                                       ladder=ladder)
         elif active_provider.supports_images:
             photo_gateway = gateway
 

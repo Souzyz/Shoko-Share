@@ -108,6 +108,10 @@ class LLMProvider(ABC):
         """Explicitly supported levels; callers preserve defaults otherwise."""
         return ()
 
+    def efforts_for(self, model: str) -> tuple[str, ...]:
+        """Los niveles de otro modelo del mismo proveedor."""
+        return self.supported_reasoning_efforts
+
     async def close(self) -> None:
         """Libera recursos del proveedor (clientes HTTP, sesiones).
 

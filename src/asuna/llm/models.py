@@ -92,6 +92,9 @@ class LLMRequest(BaseModel):
     think: bool | None = None
     # Optional portable effort levels, separate from a local model's think flag.
     reasoning_effort: ReasoningEffort | None = None
+    # Con cuál contestar, de los que tienen tarifa (`llm/routing.py`). None: el
+    # que tiene configurado el proveedor.
+    model: str | None = Field(default=None, min_length=1)
 
 
 class UsageMetadata(BaseModel):

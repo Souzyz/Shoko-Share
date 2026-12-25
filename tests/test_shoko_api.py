@@ -57,10 +57,10 @@ class Telefono:
 @pytest.fixture
 def telefono(tmp_path, persona_dir):  # noqa: F811
     @asynccontextmanager
-    async def abrir(*script, key: bool = True):
+    async def abrir(*script, key: bool = True, **llm):
         provider = FakeProvider(script=list(script) or None, capture_requests=True)
         settings = AsunaSettings(
-            _env_file=None, llm={"provider": "fake"},
+            _env_file=None, llm={"provider": "fake", **llm},
             paths={"data_dir": tmp_path / "data", "persona_dir": persona_dir},
             memory_functional={"semantic_enabled": False}, glasses={"token": TOKEN})
         app = await build_app(
@@ -90,6 +90,13 @@ async def test_la_platica_sigue_y_comparte_hilo_con_las_gafas(telefono):
         enviados = [m.content for m in t.provider.captured_requests[-1].messages]
         assert "hola" in enviados and "Hola a ti." in enviados
         assert t.app.settings.glasses.session_id == "gafas"
+
+
+async def test_lo_dificil_va_con_un_modelo_mejor_y_lo_que_sigue_tambien(telefono):
+    async with telefono(model="chico", hard_model="mediano", best_model="grande") as t:
+        for text in ("hola", "Resuelve 2x + 3 = 11", "¿y por qué?", "¿estás segura?", "gracias"):
+            await t.dice(text)
+        assert [r.model for r in t.provider.captured_requests] == ["chico", "mediano", "mediano", "grande", "chico"]
 
 
 async def test_solo_en_voz_se_pide_una_respuesta_corta(telefono):

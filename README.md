@@ -122,6 +122,21 @@ Raspberry nueva, con el servicio apagado:
 asuna memoria respaldo restaurar /media/usb/shoko-2027-01-08-0400.respaldo --clave-en ~/clave
 ```
 
+#### Sus apuntes
+
+Al platicar con clave maestra, Shoko busca la pregunta en las clases que grabó, los
+archivos del maestro, sus documentos de estudio y sus tarjetas. Al modelo le llegan hasta
+cuatro pedazos con su origen, y solo si vienen al caso. Buscar no gasta: es por palabras,
+aquí mismo, y el índice nunca toca el disco. No entran sus notas, fotos y audios
+personales, y con alguien más oyendo no se busca nada.
+
+#### La misma plática en todos los aparatos
+
+Cada aparato manda lo que se le dijo a Shoko ahí, un paquete por día (`talk`), y los demás
+lo ven en su plática. Cada quien escribe solo lo suyo, así que nada se pisa. Borrarla en
+uno la borra en todos. No viaja lo que cita chats de otras personas. La PC guarda su copia
+desde la primera sincronización; para que su ventana la enseñe falta conectarla ahí.
+
 ### Fotos
 
 Una foto solo se conversa: no puede crear recuerdos y no se guarda.
@@ -183,6 +198,33 @@ vale para todos los equipos a la vez:
 
 Las tarifas están en `config/defaults.yaml`, con su fuente y su fecha. Si un proveedor
 cambia de precio, se corrige ahí. Un modelo sin tarifa no se usa.
+
+## Con qué modelo contesta
+
+De fábrica, todo va con `ASUNA_LLM__MODEL`. Con otro para lo difícil, Shoko escoge sola:
+
+```bash
+ASUNA_LLM__MODEL=claude-haiku-5-5
+ASUNA_LLM__HARD_MODEL=claude-sonnet-5-6
+ASUNA_LLM__BEST_MODEL=claude-opus-5-6   # opcional
+```
+
+| Escalón | Cuándo | Espacio para contestar |
+|---|---|---|
+| El de siempre | Casi todo | 1,024 tokens |
+| Difícil | Resolver, demostrar, comparar, analizar, un ensayo, un plan, código, una foto, un PDF, algo muy largo | 4,096 |
+| El mejor | «Con el mejor modelo…», o «piénsalo mejor» después de algo difícil | 8,192 |
+
+- Lo decide el código con lo que dice la pregunta (`llm/routing.py`), sin preguntarle a
+  otro modelo. Ante la duda, el de siempre; «piénsalo mejor» sube uno.
+- «¿Y la b?» sigue con el modelo de la a.
+- Pasado el 80 % del tope, todo baja un escalón.
+- Cada modelo necesita su tarifa: sin ella, Shoko no arranca.
+
+Un adaptador propio tiene que usar `request.model` y `request.reasoning_effort`, y decir
+en `efforts_for` qué niveles acepta cada modelo. En Claude, lo que piensa antes de
+contestar sale de `max_tokens`. Para que su caché sirva, el corte va al final de la
+Persona: lo que sigue en `system` cambia con el estado de ánimo.
 
 ## Estructura
 

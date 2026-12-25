@@ -293,6 +293,20 @@ async def test_lo_privado_y_lo_desconocido_no_entra(mundo):
     assert [r["status"] for r in answer["results"]] == ["refused", "ok", "refused", "refused", "refused"]
 
 
+async def test_la_platica_va_por_dia_y_por_aparato_sin_lo_privado(mundo):
+    phone, mac = await mundo.app(), await mundo.app("Mac", DeviceKind.MAC)
+    today = f"20812-{new_id()}"
+    said = {"talk": {"_0": {"day": 20812, "turns": [{"text": "¿y mañana?", "reply": "Física a las 10."}]}}}
+    quoted = {"talk": {"_0": {"day": 20812, "turns": [{"text": "¿qué dijo Ana?", "isPrivate": True}]}}}
+    answer = await phone.manda(
+        thing("talk", today, said),
+        thing("talk", "-", {"talkCleared": {"_0": 820000000000}}),
+        thing("talk", f"20813-{new_id()}", quoted))
+    assert [r["status"] for r in answer["results"]] == ["ok", "ok", "refused"]
+    page = await mac.pide("GET", "/cambios")
+    assert {t["id"] for t in page.json()["things"]} == {today, "-"}
+
+
 async def test_si_la_memoria_se_restauro_hay_que_comparar_todo(mundo):
     phone = await mundo.app()
     await phone.manda(thing("plan", "-", {"plan": 1}))

@@ -135,10 +135,13 @@ class CostCalculator:
     def configured_model(self) -> str:
         return self._configured_model
 
+    def asked_model(self, request: LLMRequest) -> str:
+        return request.model or self._configured_model
+
     def worst_case_for(self, request: LLMRequest) -> UsageMetadata:
         """Cuenta prudente de una petición de la que no llegó el uso real: la
         entrada estimada más TODA la salida permitida. Es la única que usa la
-        tarifa del modelo configurado, porque no hubo respuesta."""
+        tarifa del modelo que se pidió, porque no hubo respuesta."""
         estimate = estimate_payload_tokens({
             "messages": [{"content": request.system}, *(
                 {"content": message.content, "images": message.images}
@@ -148,5 +151,5 @@ class CostCalculator:
         })
         return self.cost_for(
             UsageMetadata(input_tokens=estimate.total, output_tokens=request.max_tokens),
-            self._configured_model,
+            self.asked_model(request),
         )

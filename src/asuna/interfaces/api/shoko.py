@@ -162,6 +162,13 @@ def add_shoko_routes(
             logger.warning("No se pudo leer la semana (%s).", type(error).__name__)
             return None
 
+    async def find_notes(question: str) -> str | None:
+        try:
+            return await door.notes(question) if door.notes is not None else None
+        except Exception as error:  # noqa: BLE001 - sin sus apuntes también se puede platicar
+            logger.warning("No se pudo buscar en los apuntes (%s).", type(error).__name__)
+            return None
+
     async def talk(message: Message) -> dict:
         reply = await conversation.handle(
             session_id, message.text,
@@ -169,7 +176,8 @@ def add_shoko_routes(
                 suggest_memory=message.suggest_memory, spoken=message.spoken,
                 company=message.company, zone=zone,
                 # Con alguien más no se manda: lo que el modelo no sabe no lo puede decir.
-                week=None if message.company else await week()))
+                week=None if message.company else await week(),
+                find_notes=None if message.company or door.notes is None else find_notes))
         content = {
             "status": "ok" if reply.complete else "incompleta",
             "text": reply.text,

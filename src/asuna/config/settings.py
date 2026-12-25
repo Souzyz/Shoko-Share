@@ -141,8 +141,20 @@ class LlmSettings(_StrictModel):
     # Snapshot por defecto para comportamiento reproducible; configurable
     # sin tocar código. El núcleo no conoce este nombre: solo el adaptador.
     model: str = Field(default="gpt-5.4-mini-2026-03-17", min_length=1)
+    # Escalones (`llm/routing.py`), del mismo proveedor: con `hard_model`, lo
+    # difícil y las fotos van con él; con `best_model`, lo que se pida con el mejor.
+    hard_model: str | None = Field(default=None, min_length=1)
+    best_model: str | None = Field(default=None, min_length=1)
     api_key: SecretStr | None = None
     timeout_s: float = Field(default=30.0, gt=0)
+
+    @model_validator(mode="after")
+    def _escalones_completos(self) -> LlmSettings:
+        if self.best_model is not None and self.hard_model is None:
+            raise ValueError("best_model necesita hard_model: falta el escalón de en medio")
+        if self.hard_model is not None and self.provider == "local":
+            raise ValueError("hard_model no aplica al proveedor local, que tiene un solo modelo")
+        return self
 
 
 # Hosts aceptados para el runtime local. Decisión de seguridad del usuario:

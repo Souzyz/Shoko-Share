@@ -159,6 +159,13 @@ class SharedMemoryRepo:
             " ORDER BY rev", (owner, kind))
         return [_row(value) for value in rows]
 
+    async def revs(self, owner: str, kinds: Sequence[str]) -> dict[bytes, int]:
+        """En qué cambio va cada cosa, sin traer lo que dice."""
+        rows = await self._db.fetch_all(
+            "SELECT thing_key, rev FROM shared_things WHERE owner_id = ?"
+            f" AND kind IN ({', '.join('?' * len(kinds))}) ORDER BY rev", (owner, *kinds))
+        return {row["thing_key"]: row["rev"] for row in rows}
+
     async def counts(self, owner: str) -> dict[str, int]:
         rows = await self._db.fetch_all(
             "SELECT kind, COUNT(*) AS n FROM shared_things WHERE owner_id = ? GROUP BY kind",

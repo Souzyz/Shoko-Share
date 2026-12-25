@@ -43,6 +43,10 @@ logging:
 llm:
   provider: fake
   model: gpt-5.4-mini-2026-03-17
+  # Otros dos modelos del mismo proveedor: para lo dificil y las fotos, y para
+  # cuando se pide el mejor. Vacios = todo con `model`.
+  hard_model: null
+  best_model: null
   timeout_s: 30.0
 
 # Runtime local de inferencia (p. ej. Ollama, API nativa). Solo loopback:
