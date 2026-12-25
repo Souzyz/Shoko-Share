@@ -94,13 +94,14 @@ def _number(request: Request, name: str, default: int, most: int) -> int:
 
 def add_memory_routes(
     app: FastAPI, store: SharedStore, *, timezone_name: str, backups: BackupShelf | None = None,
+    notes: StudyNotes | None = None,
 ) -> None:
     """Añade la memoria compartida al servicio de `create_glasses_app`. La puerta
     ya debe conocer los aparatos (`Door.devices`)."""
     door: Door = app.state.door
     door.features["memory"] = True
     door.week = lambda: coming(store, utc_now(), ZoneInfo(timezone_name))
-    door.notes = StudyNotes(store, ZoneInfo(timezone_name)).find
+    door.notes = (notes or StudyNotes(store, ZoneInfo(timezone_name))).find
 
     def mine(work: Callable[[Request, Device], Awaitable[Response | dict]], shares: bool = True):
         """Una ruta para aparatos con clave propia. Con `shares`, no para el farol."""

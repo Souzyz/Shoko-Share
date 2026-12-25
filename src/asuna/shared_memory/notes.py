@@ -132,6 +132,12 @@ class StudyNotes:
             await self._refresh()
             return await asyncio.to_thread(self._search, question, words)
 
+    async def get_ready(self) -> None:
+        """Lee todo desde antes: con un semestre de clases son varios segundos, y no
+        los tiene que esperar la primera pregunta."""
+        async with self._lock:
+            await self._refresh()
+
     # --- Al día ------------------------------------------------------------
 
     async def _refresh(self) -> None:

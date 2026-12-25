@@ -127,8 +127,9 @@ asuna memoria respaldo restaurar /media/usb/shoko-2027-01-08-0400.respaldo --cla
 Al platicar con clave maestra, Shoko busca la pregunta en las clases que grabó, los
 archivos del maestro, sus documentos de estudio y sus tarjetas. Al modelo le llegan hasta
 cuatro pedazos con su origen, y solo si vienen al caso. Buscar no gasta: es por palabras,
-aquí mismo, y el índice nunca toca el disco. No entran sus notas, fotos y audios
-personales, y con alguien más oyendo no se busca nada.
+aquí mismo, y el índice nunca toca el disco. Se arma al prender el servicio, para que no
+lo espere la primera pregunta. No entran sus notas, fotos y audios personales, y con
+alguien más oyendo no se busca nada.
 
 #### La misma plática en todos los aparatos
 

@@ -16,6 +16,7 @@ from asuna.shared_memory.backup import BackupShelf, Made
 from asuna.shared_memory.bridge import MemoryBridge
 from asuna.shared_memory.devices import Devices
 from asuna.shared_memory.files import Vault
+from asuna.shared_memory.notes import StudyNotes
 from asuna.shared_memory.store import SharedStore
 from asuna.storage.db import Database
 from asuna.storage.repos.memories import MemoriesRepo
@@ -36,6 +37,7 @@ class SharedMemory:
     store: SharedStore
     devices: Devices
     bridge: MemoryBridge
+    notes: StudyNotes
     # `None` si no hay carpeta o clave de recuperación.
     backups: BackupShelf | None
 
@@ -64,11 +66,17 @@ def build_shared_memory(settings: AsunaSettings, db: Database, key: bytes) -> Sh
         review_days=settings.memory_functional.review_days)
     store.before_reading = bridge.catch_up
     return SharedMemory(
-        store, Devices(repo, crypto, digest, owner_id=owner), bridge, build_backups(settings))
+        store, Devices(repo, crypto, digest, owner_id=owner), bridge,
+        StudyNotes(store, ZoneInfo(settings.timezone)), build_backups(settings))
 
 
 async def nightly(memory: SharedMemory, settings: AsunaSettings, key: bytes) -> None:
-    """Mientras el servicio está prendido: el respaldo del día y la limpieza."""
+    """Mientras el servicio está prendido: los apuntes listos para buscar, el respaldo
+    del día y la limpieza."""
+    try:
+        await memory.notes.get_ready()
+    except Exception as error:  # noqa: BLE001 - se leen con la primera pregunta
+        logger.warning("No se pudieron leer los apuntes desde antes (%s).", type(error).__name__)
     await asyncio.to_thread(memory.store.vault.clean)
     zone = ZoneInfo(settings.timezone)
     while True:

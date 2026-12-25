@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
 import time
 from zoneinfo import ZoneInfo
 
 import pytest
 
+from asuna.config.settings import AsunaSettings
+from asuna.shared_memory.composition import nightly
 from asuna.shared_memory.models import Kind, to_millis
 from asuna.shared_memory.notes import StudyNotes
 from test_conversation import persona_dir  # noqa: F401
@@ -152,6 +155,21 @@ async def test_cabe_en_lo_que_se_le_manda_al_modelo(apuntes):
         clase(f"Entropía {n}", "Física", f"La entropía número {n} crece. " * 200) for n in range(12)))
     found = await notes.find("¿qué es la entropía?")
     assert 1000 < len(found) <= 2600
+
+
+async def test_al_prender_se_leen_antes_de_la_primera_pregunta(apuntes, mundo, monkeypatch):  # noqa: F811
+    await apuntes(NEWTON)
+    shared = mundo.pi.shared
+    chores = asyncio.create_task(nightly(shared, AsunaSettings(_env_file=None, llm={"provider": "fake"}), b""))
+    try:
+        async with asyncio.timeout(5):
+            while not shared.notes._known:
+                await asyncio.sleep(0.01)
+        monkeypatch.setattr(shared.store, "open", lambda row: pytest.fail("lo volvió a leer"))
+        assert "la fuerza es igual a la masa" in await shared.notes.find("¿Qué dice la segunda ley de Newton?")
+    finally:
+        chores.cancel()
+        await asyncio.gather(chores, return_exceptions=True)
 
 
 async def test_con_un_semestre_entero_contesta_rapido(apuntes):

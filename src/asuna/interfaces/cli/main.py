@@ -805,7 +805,8 @@ async def run_glasses(settings: AsunaSettings) -> int:
         shared = build_shared_memory(settings, app.db, key)
         service.state.door.devices = shared.devices
         add_memory_routes(
-            service, shared.store, timezone_name=settings.timezone, backups=shared.backups)
+            service, shared.store, timezone_name=settings.timezone, backups=shared.backups,
+            notes=shared.notes)
         if shared.backups is None:
             print("Aviso: la memoria no se está respaldando. Mira `asuna memoria estado`.",
                   file=sys.stderr)
