@@ -52,6 +52,8 @@ class Message(_Strict):
     text: str = Field(min_length=1, max_length=8000, repr=False)
     # La respuesta se leerá en voz alta.
     spoken: bool = False
+    # Alguien más va a oír la respuesta.
+    company: bool = False
     # False: en la app está apagado «Proponerme qué recordar».
     suggest_memory: bool = True
 
@@ -150,13 +152,17 @@ def add_shoko_routes(
     async def talk(message: Message) -> dict:
         reply = await conversation.handle(
             session_id, message.text,
-            phone=PhoneTurn(suggest_memory=message.suggest_memory, spoken=message.spoken))
+            phone=PhoneTurn(suggest_memory=message.suggest_memory, spoken=message.spoken,
+                            company=message.company))
         content = {
             "status": "ok" if reply.complete else "incompleta",
             "text": reply.text,
             "mood": mood_of(conversation),
             "message_id": str(message.message_id),
         }
+        if not reply.llm_called:
+            # La armó el servidor, sin modelo: el farol no la dice en voz alta si hay alguien más.
+            content["fixed"] = True
         proposal = await facade.get_memory_proposal(session_id)
         if proposal is not None:
             content["text"] = split_proposal(reply.text, proposal.lineas)

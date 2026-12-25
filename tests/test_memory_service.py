@@ -74,6 +74,10 @@ def candidate(
     )
 
 
+def suggested(content: str) -> MemoryCandidate:
+    return candidate(content, provenance=ProvenanceKind.LLM_SUGGESTED)
+
+
 async def make_db(tmp_path: Path, name: str = "asuna.db") -> Database:
     db = Database(tmp_path / name)
     await apply_migrations(db)
@@ -304,16 +308,20 @@ class TestGuards:
         try:
             clock = Clock(NOW)
             svc = service_for(db, clock)
-            await svc.propose("s1", candidate("uno"))
+            await svc.propose("s1", suggested("me gusta el jazz"))
             await svc.cancel("s1")
-            await svc.propose("s2", candidate("dos"))
+            await svc.propose("s2", suggested("me gusta el té"))
             await svc.cancel("s2")
             # Tercera en la misma hora → bloqueada.
             with pytest.raises(ProposalRateLimitedError):
-                await svc.propose("s3", candidate("tres"))
+                await svc.propose("s3", suggested("me gusta el pan"))
+            # Lo que pide el usuario no: ni la obedece ni la gasta.
+            for n in range(4):
+                assert (await svc.propose("s3", candidate(f"dato {n}"))).stage == "preview"
+                await svc.cancel("s3")
             # Pasada la hora, de nuevo permitido.
             clock.advance(hours=1, minutes=1)
-            assert (await svc.propose("s4", candidate("cuatro"))).stage == "preview"
+            assert (await svc.propose("s4", suggested("me gusta el pan"))).stage == "preview"
         finally:
             await db.close()
 

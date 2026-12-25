@@ -407,6 +407,12 @@ class MemoryCapability:
         tokens = normalize_token_text(text).split()
         return self._matches(tokens, _CONFIRM)
 
+    async def nothing_to_save(self) -> CapabilityReply:
+        """A un «sí, guárdalo» sin nada pendiente. El modelo no puede guardar,
+        así que no lo contesta él."""
+        return CapabilityReply(text=(
+            "No tengo nada pendiente por guardar. Dime «recuerda que…» y lo que quieras."))
+
     async def release_unanswered(self, session_id: str, text: str) -> bool:
         """True si había una propuesta de recuerdo, `text` no la contesta y se
         retiró. Sin exclusión: seguir hablando de otra cosa no es un no."""
@@ -954,6 +960,8 @@ class MemoryCapability:
     # ------------------------------------------------------------------
 
     async def _save(self, session_id: str, subject: str | None) -> CapabilityReply:
+        # Aunque esta se rechace, un «sí» posterior ya no habla de la anterior.
+        await self._service.close_confirmation(session_id)
         if not subject:
             return CapabilityReply(
                 text="¿Qué exactamente quieres que recuerde?"
@@ -974,8 +982,6 @@ class MemoryCapability:
                 text="Ya hay una propuesta pendiente en esta sesión. Dime "
                 "«sí» para confirmarla o «no» para descartarla."
             )
-        except ProposalRateLimitedError as error:
-            return CapabilityReply(text=str(error))
         except MemoryError as error:
             return CapabilityReply(text=str(error))
         return self._render_outcome(outcome)

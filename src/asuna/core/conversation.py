@@ -124,7 +124,7 @@ from asuna.core.memory.context_cutoff import (
     snapshot_without_context,
     working_after_cutoff,
 )
-from asuna.core.memory.intent import classify_memory_intent
+from asuna.core.memory.intent import classify_memory_intent, says_save_it
 from asuna.core.memory.models import (
     AccessIntent,
     MemoryAccessContext,
@@ -1043,6 +1043,9 @@ class ConversationService:
                     lambda: self._memories.handle_intent(session_id, intent),
                     turno=turno,
                 )
+            if says_save_it(cleaned_text):
+                return await self._memory_capability_reply(
+                    session_id, cleaned_text, moment, self._memories.nothing_to_save, turno=turno)
 
         # 2b. Frontera determinista del núcleo, ANTES de Persona, memoria,
         # contexto, presupuesto o proveedor. Un fallo interno del guard es

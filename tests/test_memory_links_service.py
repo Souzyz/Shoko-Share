@@ -171,21 +171,18 @@ class TestProponer:
                 MemoryLinksRepo(h.db), MemoriesRepo(h.db), ProposalReservationsRepo(h.db),
                 h.crypto, h.digest, owner_id="max", clock=h.clock, max_proposals_per_hour=2)
             a, b, c = await h.recuerdo("a"), await h.recuerdo("b"), await h.recuerdo("c")
-            # Sembrar los recuerdos ya consumió propuestas mostradas: es el
-            # MISMO contador que las de recuerdos. Se deja pasar la hora.
-            h.clock.advance(hours=1, minutes=1)
             await h.enlaces.propose("s1", a, b)
             await h.enlaces.propose("s2", b, c)
             with pytest.raises(ProposalRateLimitedError):
                 await h.enlaces.propose("s3", a, c)
-            # Y una propuesta de RECUERDO también cuenta contra el mismo límite.
+            # Y un recuerdo que propone Shoko cuenta contra el mismo límite.
             with pytest.raises(ProposalRateLimitedError):
                 await MemoryService(
                     MemoriesRepo(h.db), MemoryExclusionsRepo(h.db), ProposalReservationsRepo(h.db),
                     h.crypto, h.digest, owner_id="max", clock=h.clock, max_proposals_per_hour=2,
                 ).propose("s4", MemoryCandidate(
-                    content="otro recuerdo", memory_class=MemoryClass.PREFERENCE,
-                    provenance_kind=ProvenanceKind.EXPLICIT_REQUEST))
+                    content="me gusta el pan", memory_class=MemoryClass.PREFERENCE,
+                    provenance_kind=ProvenanceKind.LLM_SUGGESTED))
             h.clock.advance(hours=1, minutes=1)
             await h.enlaces.propose("s3", a, c)
 

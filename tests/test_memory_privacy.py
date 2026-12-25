@@ -223,6 +223,10 @@ class TestNoPlaintextInSqlite:
             # Propuesta pendiente M4 (memories status='proposed' + reserva).
             clock.advance(hours=2)
             await svc.propose("s5", _candidate(f"pendiente {TRAP}"))
+            # Propuesta de Shoko: es la que cuenta para el límite por hora.
+            await svc.propose("s6", MemoryCandidate(
+                content=f"suelo tomar {TRAP}", memory_class=MemoryClass.ROUTINE,
+                provenance_kind=ProvenanceKind.LLM_SUGGESTED))
             # Auditoría: olvidar un activo.
             active = await MemoriesRepo(db).list_active("max")
             await svc.forget_by_id(active[0].id)

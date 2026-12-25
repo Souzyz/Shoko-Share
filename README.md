@@ -45,7 +45,12 @@ La respuesta trae `status`, `text` y `mood`. Con `"spoken": true` Shoko contesta
 sin Markdown, porque se va a leer en voz alta. Si quiere recordar algo llega aparte, en
 `proposal`, y no se guarda hasta mandar `{"id", "version", "accept"}` a
 `/v1/shoko/propuestas`. Un dato muy personal contesta `confirmar` con otra propuesta, que
-pide un segundo sí. `"suggest_memory": false` evita que Shoko proponga por su cuenta.
+pide un segundo sí. `"suggest_memory": false` evita que Shoko proponga por su cuenta, y sus
+ideas no pasan de dos por hora; lo que se le pide recordar no tiene ese límite.
+
+Con `"company": true`, porque alguien más va a oír la respuesta, Shoko no dice nada privado.
+Lo que contesta sin usar el modelo trae `"fixed": true`: puede leer recuerdos, así que con
+alguien más no se dice en voz alta.
 
 ### Lo que recuerda
 

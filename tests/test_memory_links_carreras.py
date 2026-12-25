@@ -202,7 +202,7 @@ class TestPropuestaTardia:
             antes_de_reservar(h, lambda: h.corregir(a, "Leo cumple el 16"))
             with pytest.raises(MemoryConflictError):
                 await h.enlaces.propose("s1", a, b)
-            assert await h.residuos("s1") == {**antes, "mostradas": antes["mostradas"] + 1}  # la corrección SÍ mostró la suya
+            assert await h.residuos("s1") == antes
 
     async def test_creacion_tras_correccion_a_una_sensibilidad_no_relacionable(self, tmp_path: Path) -> None:
         async with Arnes(tmp_path) as h:

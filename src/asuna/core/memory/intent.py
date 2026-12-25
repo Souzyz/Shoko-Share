@@ -113,6 +113,9 @@ def _extract_subject(kind: MemoryIntentKind, user_text: str) -> str | None:
     return None
 
 
+_SAVE_IT = re.compile(r"(?:(?:si|ok|okay|va|sale|dale|claro|adelante) )?(?:guardalo|recuerdalo)")
+
+
 def classify_memory_intent(user_text: str) -> MemoryIntent | None:
     """Clasifica la intención de memoria del texto del usuario. None si no aplica."""
     normalized = normalize_text(user_text)
@@ -128,6 +131,11 @@ def classify_memory_intent(user_text: str) -> MemoryIntent | None:
             if pattern.search(normalized):
                 return MemoryIntent(kind, rule_id, _extract_subject(kind, user_text))
     return None
+
+
+def says_save_it(user_text: str) -> bool:
+    """True con «guárdalo» o «sí, recuérdalo»: contesta a algo ya propuesto."""
+    return _SAVE_IT.fullmatch(normalize_text(user_text)) is not None
 
 
 def infer_class(content: str) -> MemoryClass:

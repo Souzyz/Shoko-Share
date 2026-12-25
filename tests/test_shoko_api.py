@@ -95,6 +95,41 @@ async def test_solo_en_voz_se_pide_una_respuesta_corta(telefono):
         assert ["EN VOZ ALTA" in r.system for r in t.provider.captured_requests] == [False, True]
 
 
+async def test_con_alguien_mas_se_pide_no_decir_nada_privado(telefono):
+    async with telefono() as t:
+        await t.dice("hola", spoken=True)
+        await t.dice("hola", spoken=True, company=True)
+        assert ["HAY ALGUIEN MÁS" in r.system for r in t.provider.captured_requests] == [False, True]
+
+
+async def test_lo_que_contesta_sin_modelo_va_marcado(telefono):
+    async with telefono() as t:
+        assert "fixed" not in await t.dice("¿Qué es la entropía?")
+        assert (await t.dice("Recuerda que mi casillero es el 204"))["fixed"] is True
+        assert (await t.dice("sí"))["fixed"] is True
+
+
+async def test_lo_que_pide_max_no_gasta_el_limite_de_shoko(telefono):
+    async with telefono() as t:
+        for n in range(5):
+            assert "proposal" in await t.dice(f"Recuerda que el código {n} del edificio es azul")
+            assert (await t.dice("sí, guárdalo"))["text"] == "Listo, ya lo recuerdo."
+        assert len(await t.recuerdos()) == 5
+
+
+async def test_un_si_sin_nada_pendiente_no_dice_que_guardo(telefono):
+    async with telefono() as t:
+        nada = "No tengo nada pendiente por guardar. Dime «recuerda que…» y lo que quieras."
+        assert (await t.dice("Sí, guárdalo"))["text"] == nada
+        await t.dice("Recuerda que mi casillero es el 204")
+        assert (await t.dice("Sí, guárdalo"))["text"] == "Listo, ya lo recuerdo."
+        # Repetir el sí se contesta igual; pero si después se rechazó otra cosa, ya no es de la de antes.
+        assert (await t.dice("Sí, guárdalo"))["text"] == "Listo, ya lo recuerdo."
+        assert "Ya recuerdo algo igual" in (await t.dice("Recuerda que mi casillero es el 204"))["text"]
+        assert (await t.dice("Sí, guárdalo"))["text"] == nada
+        assert t.provider.call_count == 0 and len(await t.recuerdos()) == 1
+
+
 async def test_reintentar_no_vuelve_a_preguntar(telefono):
     async with telefono("Una sola vez.") as t:
         mensaje = {"message_id": str(uuid.uuid4()), "text": "hola"}

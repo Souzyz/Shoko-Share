@@ -387,10 +387,13 @@ class MemoryService:
             idempotency_key=f"mem:{self._owner}:{memory_id}",
         )
         terms = self._term_hmacs(content)
+        # El límite es para lo que Shoko propone sola. Lo que el usuario pide
+        # guardar no lo interrumpe: ni lo gasta ni lo obedece.
+        interrupts = candidate.provenance_kind is ProvenanceKind.LLM_SUGGESTED
 
         def insert(conn) -> None:  # noqa: ANN001
             # Rate-limit y evento de "mostrada" en la MISMA transacción.
-            if count_shown_last_hour(conn, self._owner, now) >= self._max_per_hour:
+            if interrupts and count_shown_last_hour(conn, self._owner, now) >= self._max_per_hour:
                 raise ProposalRateLimitedError(
                     "Ya te propuse un par de cosas hace poco; ahorita no te "
                     "interrumpo más."
@@ -399,7 +402,8 @@ class MemoryService:
             # insertar la nueva (evita el choque con el índice UNIQUE parcial).
             delete_expired_proposals_on_conn(conn, self._owner, session_id, now)
             insert_proposal_on_conn(conn, row, terms)
-            insert_shown_event(conn, self._owner, session_id, now)
+            if interrupts:
+                insert_shown_event(conn, self._owner, session_id, now)
 
         reserved = await self._reservations.reserve(
             self._owner, session_id, "memory", memory_id, now,
@@ -476,8 +480,8 @@ class MemoryService:
         self, session_id: str, target_id: str, new_content: str
     ) -> MemoryProposalOutcome:
         """Propuesta de corrección de un recuerdo ACTIVO (nueva confirmación).
-        Ruta conversacional: fija la versión VIGENTE del target al proponer
-        (conducta original intacta)."""
+        Fija la versión VIGENTE del target al proponer. La pide el usuario, así
+        que ni gasta el límite por hora ni lo obedece."""
         now = self._clock()
         target = await self._memories.get(self._owner, target_id)
         if target is None or target.status != "active":
@@ -489,11 +493,8 @@ class MemoryService:
         )
 
         def insert(conn) -> None:  # noqa: ANN001
-            if count_shown_last_hour(conn, self._owner, now) >= self._max_per_hour:
-                raise ProposalRateLimitedError("Ahorita no te interrumpo más.")
             delete_expired_proposals_on_conn(conn, self._owner, session_id, now)
             insert_proposal_on_conn(conn, row, terms)
-            insert_shown_event(conn, self._owner, session_id, now)
 
         reserved = await self._reservations.reserve(
             self._owner, session_id, "memory", row.id, now,
@@ -674,6 +675,10 @@ class MemoryService:
         actual = await self.confirm_reference(
             reference.session_id, kinds=(reference.action_kind.value,))
         return actual == reference
+
+    async def close_confirmation(self, session_id: str) -> None:
+        """El usuario ya pidió otra cosa: un «sí» posterior no es del de antes."""
+        await self._ledger.close(self._owner, session_id)
 
     async def replay_available(self, session_id: str) -> bool:
         """True si hay un confirm reciente reproducible (ledger vigente) y NO

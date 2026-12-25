@@ -2,6 +2,8 @@
 se registra al MOSTRAR una propuesta y jamás se borra al confirmarla,
 rechazarla o cancelarla, de modo que el límite por hora sobrevive a
 cualquier desenlace. Sin contenido, título, HMAC ni categoría sensible.
+Un recuerdo que el usuario pide guardar o corregir no es una interrupción: ni
+se registra ni obedece el límite.
 
 La comprobación e inserción se hacen dentro de la transacción de creación de
 la propuesta (helpers a nivel de conexión), para que sean atómicas entre

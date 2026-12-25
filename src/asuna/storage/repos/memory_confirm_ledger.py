@@ -27,7 +27,7 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict
 
-from asuna.storage.db import Database
+from asuna.storage.db import Database, transaction
 from asuna.storage.timefmt import from_utc_iso, to_utc_iso
 
 TABLE = "memory_confirm_ledger"
@@ -212,3 +212,12 @@ class MemoryConfirmLedgerRepo:
         if row is None or not _coherente(row):
             return None
         return _to_row(row)
+
+    async def close(self, owner_id: str, session_id: str) -> None:
+        """Cierra la ventana del «sí» anterior de esta sesión."""
+
+        def work(conn: sqlite3.Connection) -> None:
+            with transaction(conn):
+                delete_confirm_ledger_on_conn(conn, owner_id, session_id)
+
+        await self._db.run(work)

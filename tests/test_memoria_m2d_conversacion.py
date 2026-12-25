@@ -478,7 +478,7 @@ class TestPrivacidadYLimite:
             for sesion in ("x1", "x2"):
                 await h.memorias.propose(sesion, MemoryCandidate(
                     content=f"me gusta el color {sesion}", memory_class=MemoryClass.PREFERENCE,
-                    provenance_kind=ProvenanceKind.EXPLICIT_REQUEST))
+                    provenance_kind=ProvenanceKind.LLM_SUGGESTED))
             conv, provider = conversacion(h, tmp_path)
             antes = await estado(h)
             r = await decir(conv, h, ORDEN)
