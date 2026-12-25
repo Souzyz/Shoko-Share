@@ -107,9 +107,14 @@ pricing:
   version: openai-2026-07-20_claude-fish-2026-12-24
   usd_to_mxn: 20.0
   voice_usd_per_million_bytes:
+    s3-pro: 15.0
+    s3-pro-free: 0.0
     s2.1-pro: 15.0
     s2-pro: 15.0
     s1: 15.0
+  # Precio desde el 2027-01-01; hasta el 2026-12-31 cuesta 0.06.
+  hearing_usd_per_hour:
+    transcribe-2-pro: 0.16
   models:
     gpt-5.4-mini-2026-03-17:
       input_usd_per_mtok: 0.75

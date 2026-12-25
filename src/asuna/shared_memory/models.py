@@ -35,6 +35,10 @@ class DeviceKind(str, enum.Enum):
         """Solo la PC, donde ya vivían, copia los recuerdos privados completos."""
         return self is DeviceKind.PC
 
+    @property
+    def is_app(self) -> bool:
+        return self in (DeviceKind.IPHONE, DeviceKind.MAC)
+
 
 class Kind(str, enum.Enum):
     """Lo que se comparte. Lo que no está aquí no entra: ni la plática con otras
@@ -132,6 +136,8 @@ class Fact(BaseModel):
     changed_at: int = Field(alias="changedAt")
     memory_class: MemoryClass | None = Field(default=None, alias="class")
     sensitivity: Sensitivity | None = None
+    # Se dijo en el iPhone o en la Mac: aunque sea privado, los dos lo guardan completo.
+    in_apps: bool = Field(default=False, alias="inApps")
 
     @property
     def fits_memory(self) -> bool:
@@ -148,6 +154,7 @@ class Fact(BaseModel):
             "class": None if self.memory_class is None else self.memory_class.value,
             "date": self.date,
             "id": wire_id(self.id),
+            "inApps": self.in_apps or None,
             "sensitivity": None if self.sensitivity is None else self.sensitivity.value,
             "text": self.text,
         })

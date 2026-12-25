@@ -6,7 +6,8 @@ Reglas:
   devuelve lo que hay y quien la mandó lo junta y la vuelve a mandar.
 - Mandar dos veces lo mismo no cambia nada: una respuesta perdida se reintenta.
 - Lo borrado gana siempre.
-- Los recuerdos privados salen velados hacia los aparatos que no los guardan.
+- Los recuerdos privados de la PC salen velados hacia el iPhone y la Mac. Lo que
+  se dijo en uno de esos dos, sí se ve en el otro.
 """
 
 from __future__ import annotations
@@ -156,6 +157,9 @@ class SharedStore:
                 check_body(clean.kind, clean.body)
                 if clean.file is not None and not 0 <= clean.file.size <= MAX_FILE_BYTES:
                     raise RefusedError("Ese archivo pesa demasiado.")
+                if clean.kind is Kind.FACT and viewer.is_app:
+                    clean = replace(clean, body=Fact.read(clean.body).model_copy(
+                        update={"in_apps": True}).body())
             except RefusedError:
                 outcomes.append(Outcome("refused"))
                 continue
@@ -217,6 +221,6 @@ def veiled(thing: SharedThing, viewer: DeviceKind) -> SharedThing:
     if thing.kind is not Kind.FACT or viewer.sees_private:
         return thing
     fact = Fact.read(thing.body)
-    if not fact.is_private:
+    if fact.in_apps or not fact.is_private:
         return thing
     return replace(thing, body=fact.model_copy(update={"text": None}).body())

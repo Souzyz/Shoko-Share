@@ -1,4 +1,4 @@
--- Memoria compartida: lo que Shoko guarda en el iPhone, la Mac y la PC, con la
+-- Memoria compartida: lo que se guarda en el iPhone, la Mac y la PC, con la
 -- copia principal en la Raspberry. El contenido, los nombres y los ids que
 -- vienen de la escuela viven SOLO cifrados o como digest con clave; en claro
 -- quedan el tipo de cosa, el numero de cambio y las fechas.

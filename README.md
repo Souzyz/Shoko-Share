@@ -90,8 +90,9 @@ cambio sobre el que se hizo, 0 si es nueva. Contesta `ok`, `conflict` con lo que
 `gone`, `no_file` si falta subir su archivo, o `refused`. Si la época cambió, porque se
 restauró un respaldo, el aparato vuelve a comparar todo.
 
-Nada marcado `isPrivate` entra. Los recuerdos privados llegan sin texto al iPhone y a
-la Mac; para verlos se piden uno por uno.
+Nada marcado `isPrivate` entra. Los recuerdos privados que se dijeron en la PC llegan
+sin texto al iPhone y a la Mac; para verlos se piden uno por uno. Lo que se dijo en el
+iPhone o en la Mac se ve completo en los dos.
 
 En la PC, con `ASUNA_SHARED_MEMORY__SERVER` y `ASUNA_SHARED_MEMORY__KEY`:
 

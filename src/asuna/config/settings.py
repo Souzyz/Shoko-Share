@@ -473,6 +473,8 @@ class PricingSettings(_StrictModel):
     models: dict[str, ModelPricing] = Field(default_factory=dict)
     # Voz: USD por millón de bytes UTF-8 de texto, por modelo de Fish Audio.
     voice_usd_per_million_bytes: dict[str, float] = Field(default_factory=dict)
+    # Oído: USD por hora de grabación, por modelo de Fish Audio.
+    hearing_usd_per_hour: dict[str, float] = Field(default_factory=dict)
 
 
 class _YamlDefaultsSource(PydanticBaseSettingsSource):

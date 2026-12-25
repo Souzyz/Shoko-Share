@@ -411,18 +411,47 @@ async def test_olvidarlo_en_el_iphone_lo_olvida_en_la_raspberry(mundo):
     assert again["results"][0]["status"] == "gone"
 
 
-async def test_lo_muy_personal_llega_velado_menos_a_la_pc(mundo):
-    phone, mac = await mundo.app(), await mundo.app("Mac", DeviceKind.MAC)
+async def test_lo_muy_personal_de_la_pc_llega_velado_al_iphone(mundo):
+    phone, other = await mundo.app(), await mundo.app("PC 2", DeviceKind.PC)
     pc = await mundo.app("PC", DeviceKind.PC)
-    said = await phone.recuerda("soy alérgico a la penicilina")
+    said = await pc.recuerda("soy alérgico a la penicilina")
     seen = {}
-    for device in (mac, pc):
+    for device in (phone, other):
         [arrived] = (await device.trae())["things"]
         seen[device] = json.loads(arrived["body"])
-    assert "text" not in seen[mac] and seen[mac]["sensitivity"] in ("private", "highly_sensitive")
-    assert seen[pc]["text"] == "soy alérgico a la penicilina"
-    veiled = await phone.manda({**thing("fact", said["id"], seen[mac]), "base": 2})
+    assert "text" not in seen[phone] and seen[phone]["sensitivity"] in ("private", "highly_sensitive")
+    assert seen[other]["text"] == "soy alérgico a la penicilina"
+    veiled = await phone.manda({**thing("fact", said["id"], seen[phone]), "base": 2})
     assert veiled["results"][0]["status"] == "refused", "lo velado no borra lo que decía"
+
+
+async def test_lo_que_se_dijo_en_el_iphone_se_ve_en_la_mac_aunque_sea_personal(mundo):
+    phone, mac = await mundo.app(), await mundo.app("Mac", DeviceKind.MAC)
+    pc, peer = await mundo.pc()
+    await pc.recuerda("soy alérgico a la penicilina")
+    await phone.recuerda("soy alérgico al cacahuate")
+
+    async def sees(device: Aparato) -> set[str]:
+        device.cursor, facts = 0, (await device.trae())["things"]
+        return {json.loads(one["body"]).get("text", "?") for one in facts}
+
+    await peer.sync()
+    await peer.sync()
+    assert await sees(phone) == await sees(mac) == {"soy alérgico al cacahuate", "?"}
+    # Corregido en la PC, se sigue viendo.
+    [corrected] = [key for key, text in (await pc.sabe()).items() if "cacahuate" in text]
+    await pc.memories.propose_correction("s", corrected, "soy alérgico al cacahuate y a la nuez")
+    # Lo personal se confirma dos veces.
+    await pc.memories.confirm("s")
+    await pc.memories.confirm("s")
+    await peer.sync()
+    assert await sees(mac) == {"soy alérgico al cacahuate y a la nuez", "?"}
+    # Y si dice en el iPhone lo que la PC ya sabía, también: no se le esconde lo que él mismo dijo.
+    await phone.recuerda("Soy alérgico a la penicilina", date=to_millis(
+        datetime.now(timezone.utc) + timedelta(hours=1)))
+    await peer.sync()
+    assert await sees(mac) == {"soy alérgico al cacahuate y a la nuez", "soy alérgico a la penicilina"}
+    assert len(await pc.sabe()) == len(await mundo.pi.sabe()) == 2
 
 
 async def test_una_contrasena_no_entra_a_lo_que_shoko_platica(mundo):

@@ -125,7 +125,7 @@ def add_memory_routes(
     async def state(_: Request, device: Device) -> dict:
         epoch, rev = await store.state()
         return {"epoch": epoch, "rev": rev, "kinds": [kind.value for kind in Kind],
-                "max_file": MAX_FILE_BYTES, "device": device.id}
+                "max_file": MAX_FILE_BYTES, "max_body": MAX_BODY_CHARS, "device": device.id}
 
     async def changes(request: Request, device: Device) -> dict:
         since = _number(request, "desde", 0, 1 << 60)

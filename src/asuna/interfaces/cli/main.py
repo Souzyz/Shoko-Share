@@ -752,6 +752,7 @@ async def run_glasses(settings: AsunaSettings) -> int:
     """Servicio de la app del iPhone: `python -m asuna glasses serve`."""
     import uvicorn
 
+    from asuna.interfaces.api.gastos import add_spending_routes
     from asuna.interfaces.api.glasses import create_glasses_app
     from asuna.interfaces.api.shoko import add_shoko_routes
     from asuna.interfaces.presentation.facade import PresentationFacade
@@ -791,9 +792,11 @@ async def run_glasses(settings: AsunaSettings) -> int:
 
     service = create_glasses_app(
         app.conversation, glasses, on_close=close, budget=app.budget)
+    facade = PresentationFacade.from_app(app)
     add_shoko_routes(
-        service, app.conversation, PresentationFacade.from_app(app), glasses.session_id,
+        service, app.conversation, facade, glasses.session_id,
         memories=app.memory_service is not None)
+    add_spending_routes(service, facade, settings.pricing)
     if key is not None:
         from asuna.interfaces.api.memoria import add_memory_routes
         from asuna.shared_memory.composition import build_shared_memory, nightly

@@ -60,6 +60,17 @@ def voice_cost_mxn(pricing: PricingSettings, model: str, size_bytes: int) -> Dec
     return _decimal(size_bytes) * _decimal(rate) / _MTOK * _decimal(pricing.usd_to_mxn)
 
 
+def hearing_cost_mxn(pricing: PricingSettings, model: str, seconds: int) -> Decimal:
+    """Costo exacto en MXN de pasar a texto `seconds` segundos con `model`."""
+    rate = pricing.hearing_usd_per_hour.get(model)
+    if rate is None:
+        raise UnknownModelPricingError(
+            f"El modelo {model!r} no tiene tarifa en la configuración "
+            "(pricing.hearing_usd_per_hour)."
+        )
+    return _decimal(seconds) * _decimal(rate) / 3600 * _decimal(pricing.usd_to_mxn)
+
+
 class CostCalculator:
     """Convierte tokens reales reportados en costo MXN según la tarifa
     configurada. No conoce proveedores ni hace red."""

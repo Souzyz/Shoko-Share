@@ -137,6 +137,8 @@ class MemoryBridge:
     async def _send(self, row: MemoryRow, fact: Fact, shared: SharedThing | None) -> None:
         if await self._store.repo.is_gone(self._owner, row.id):
             return await self._forget(row)
+        if shared is not None and Fact.read(shared.body).in_apps:
+            fact = fact.model_copy(update={"in_apps": True})
         rev = await self._write(fact, 0 if shared is None else shared.rev)
         if rev is not None:
             await self._store.repo.link_fact(self._owner, FactLink(row.id, row.row_version, rev))
@@ -172,8 +174,11 @@ class MemoryBridge:
             if (mine.content, mine.sensitivity) == (content, sensitivity):
                 version = row.row_version  # Ya dice eso.
         if version is None:
-            if await self._yields_to_twin(fact, content, row):
-                return
+            twin = await self._twin(fact.id.hex, content)
+            if twin is not None:
+                if await self._yields_to(twin, fact, row):
+                    return
+                fact = fact.model_copy(update={"in_apps": fact.in_apps or await self._is_in_apps(twin.id)})
             version = await self._keep(fact, content, memory_class, sensitivity, category.value, row)
         if version is None:
             return  # Cambió mientras tanto: en la siguiente vuelta se junta.
@@ -181,22 +186,34 @@ class MemoryBridge:
         # Los demás aparatos necesitan saber si es privado, y eso se decide aquí.
         rev = shared.rev
         complete = fact.model_copy(update={"memory_class": memory_class, "sensitivity": sensitivity})
-        if complete != fact:
+        if complete.body() != shared.body:
             rev = await self._write(complete, shared.rev) or shared.rev
         await self._store.repo.link_fact(self._owner, FactLink(memory_id, version, rev))
 
-    async def _yields_to_twin(self, fact: Fact, content: str, row: MemoryRow | None) -> bool:
-        """Si ya hay otro que dice lo mismo, se queda el más viejo de los dos."""
-        twin = await self._twin(fact.id.hex, content)
-        if twin is None:
-            return False
+    async def _yields_to(self, twin: MemoryRow, fact: Fact, row: MemoryRow | None) -> bool:
+        """Ya hay otro que dice lo mismo: se queda el más viejo de los dos."""
         yields = (twin.created_at, twin.id) <= (from_millis(fact.date), fact.id.hex)
         lost_id, lost = (fact.id.hex, row) if yields else (twin.id, twin)
+        if yields and fact.in_apps and not await self._is_in_apps(twin.id):
+            # El iPhone ya lo sabía: que no se le esconda por quedarse con el otro.
+            await self._show_in_apps(twin)
         if lost is not None:
             await self._forget(lost)
         await self._store.forget([lost_id], HERE)
         await self._store.repo.unlink_fact(self._owner, lost_id)
         return yields
+
+    async def _is_in_apps(self, memory_id: str) -> bool:
+        shared = await self._store.get(Kind.FACT, memory_id)
+        return shared is not None and Fact.read(shared.body).in_apps
+
+    async def _show_in_apps(self, row: MemoryRow) -> None:
+        shared = await self._store.get(Kind.FACT, row.id)
+        fact = self._open(row).fact if shared is None else Fact.read(shared.body)
+        rev = await self._write(
+            fact.model_copy(update={"in_apps": True}), 0 if shared is None else shared.rev)
+        if rev is not None:
+            await self._store.repo.link_fact(self._owner, FactLink(row.id, row.row_version, rev))
 
     async def _keep(
         self, fact: Fact, content: str, memory_class: MemoryClass, sensitivity: Sensitivity,
