@@ -59,10 +59,10 @@ async def test_rebuild_keeps_existing_reservations(tmp_path):
         await db.close()
 
 
-def test_migration_is_numbered_last():
+def test_migration_keeps_its_place():
     from pathlib import Path
 
     import asuna.storage as storage
 
     names = [m.name for m in discover_migrations(Path(storage.__file__).parent / "migrations")]
-    assert names[-1] == "0026_hands_tasks.sql"
+    assert names[25] == "0026_hands_tasks.sql"

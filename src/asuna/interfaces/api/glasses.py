@@ -48,6 +48,7 @@ from asuna.llm.providers.base import (
     LLMRateLimitError,
     LLMTimeoutError,
 )
+from asuna.shared_memory.devices import Device, Devices
 from asuna.storage.timefmt import utc_now
 
 logger = logging.getLogger(__name__)
@@ -132,6 +133,10 @@ class Door:
     """Lo que comparten todas las rutas: la clave y el registro de reintentos."""
 
     def __init__(self, token: SecretStr, budget: BudgetService | None = None) -> None:
+        # Los aparatos con clave propia, si hay memoria compartida.
+        self.devices: Devices | None = None
+        # Quien espera un cambio deja de esperar cuando el servidor se apaga.
+        self.is_closing: Callable[[], bool] = lambda: False
         self._expected = b"Bearer " + token.get_secret_value().encode("ascii")
         self.ledger = CaptureLedger()
         # Lo que `/estado` anuncia además de las fotos; cada grupo de rutas añade lo suyo.
@@ -149,15 +154,25 @@ class Door:
         if not hmac.compare_digest(received, self._expected):
             raise GlassesError(401, "clave_invalida", "El teléfono no está emparejado.")
 
+    async def admit(self, request: Request) -> Device | None:
+        """El aparato que llama, o `None` si entró con la clave de siempre."""
+        scheme, _, token = request.headers.get("authorization", "").partition(" ")
+        if self.devices is not None and scheme == "Bearer" and 0 < len(token) <= 200:
+            device = await self.devices.find(token)
+            if device is not None:
+                return device
+        self.authorize(request)
+        return None
+
     async def answer(
         self, request: Request, work: Callable[[bytes], Awaitable[dict]],
         limit: int = JSON_OVERHEAD_BYTES,
     ) -> JSONResponse:
         try:
-            self.authorize(request)
-            return JSONResponse(await work(await _read_capped(request, limit)))
+            await self.admit(request)
+            return JSONResponse(await work(await read_capped(request, limit)))
         except Exception as error:  # noqa: BLE001 - el teléfono siempre recibe algo que decir
-            return _failure(error)
+            return failure(error)
 
 
 class CaptureLedger:
@@ -202,7 +217,7 @@ class CaptureLedger:
         self._entries.clear()
 
 
-async def _read_capped(request: Request, limit: int) -> bytes:
+async def read_capped(request: Request, limit: int) -> bytes:
     """Lee el cuerpo sin confiar en Content-Length."""
     body = bytearray()
     async for chunk in request.stream():
@@ -299,7 +314,7 @@ def mood_of(conversation: ConversationService) -> dict[str, str | int]:
     return {"mode": presence.modo.value, "level": presence.intensidad}
 
 
-def _failure(error: Exception) -> JSONResponse:
+def failure(error: Exception) -> JSONResponse:
     spoken = _spoken_error(error)
     if spoken.http_status >= 500:
         logger.warning("Petición de las gafas fallida (%s).", type(error).__name__)

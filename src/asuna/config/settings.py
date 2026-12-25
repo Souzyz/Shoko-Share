@@ -38,6 +38,7 @@ from asuna.config.worker_vm import WorkerVMSettings
 from asuna.config.agenda import AgendaSettings
 from asuna.config.hands import HandsSettings
 from asuna.config.glasses import GlassesSettings
+from asuna.config.shared_memory import SharedMemorySettings
 
 # Ruta del archivo de defaults empaquetado. Derivada del propio paquete con
 # pathlib: válida en Windows y en Linux sin rutas absolutas en código.
@@ -549,6 +550,7 @@ class AsunaSettings(BaseSettings):
     agenda: AgendaSettings = Field(default_factory=AgendaSettings)
     hands: HandsSettings = Field(default_factory=HandsSettings)
     glasses: GlassesSettings = Field(default_factory=GlassesSettings)
+    shared_memory: SharedMemorySettings = Field(default_factory=SharedMemorySettings)
     scheduler: SchedulerSettings = Field(default_factory=SchedulerSettings)
 
     @model_validator(mode="after")

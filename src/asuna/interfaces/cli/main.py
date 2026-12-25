@@ -780,16 +780,38 @@ async def run_glasses(settings: AsunaSettings) -> int:
             file=sys.stderr,
         )
     print(f"Servicio del iPhone en http://{glasses.host}:{glasses.port}")
+    key = _load_key_or_none(settings)
+    chores: asyncio.Task | None = None
+
+    async def close() -> None:
+        if chores is not None:
+            chores.cancel()
+            await asyncio.gather(chores, return_exceptions=True)
+        await app.close()
+
     service = create_glasses_app(
-        app.conversation, glasses, on_close=app.close, budget=app.budget)
+        app.conversation, glasses, on_close=close, budget=app.budget)
     add_shoko_routes(
         service, app.conversation, PresentationFacade.from_app(app), glasses.session_id,
         memories=app.memory_service is not None)
+    if key is not None:
+        from asuna.interfaces.api.memoria import add_memory_routes
+        from asuna.shared_memory.composition import build_shared_memory, nightly
+
+        shared = build_shared_memory(settings, app.db, key)
+        service.state.door.devices = shared.devices
+        add_memory_routes(
+            service, shared.store, timezone_name=settings.timezone, backups=shared.backups)
+        if shared.backups is None:
+            print("Aviso: la memoria no se está respaldando. Mira `asuna memoria estado`.",
+                  file=sys.stderr)
+        chores = asyncio.create_task(nightly(shared, settings, key))
     # `app.close` va en el ciclo de vida del servidor: uvicorn relanza la señal
     # de apagado al terminar y lo que quedara para después no llegaría a correr.
     server = uvicorn.Server(uvicorn.Config(
         service, host=glasses.host, port=glasses.port, access_log=False, log_level="warning",
     ))
+    service.state.door.is_closing = lambda: server.should_exit
     await server.serve()
     return 0
 
@@ -980,6 +1002,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     glasses_sub.add_parser("serve", help="Atiende a la app del iPhone")
 
+    from asuna.interfaces.cli.memoria import add_memory_parser
+
+    add_memory_parser(subparsers)
+
     autostart_parser = subparsers.add_parser(
         "autostart", help="Inicio con Windows administrado por ASUNA"
     )
@@ -1090,6 +1116,12 @@ def main(argv: list[str] | None = None) -> int:
                 return 0
             settings = _load_settings_for_run()
             return asyncio.run(run_glasses(settings))
+        if args.command == "memoria":
+            from asuna.interfaces.cli.memoria import run_memory
+
+            only_prints = getattr(args, "respaldo_command", None) == "clave"
+            return asyncio.run(
+                run_memory(None if only_prints else _load_settings_for_run(), args))
         if args.command == "autostart":
             # No abre base, proveedor, clave ni logging: gestión local del acceso.
             return run_autostart(args)

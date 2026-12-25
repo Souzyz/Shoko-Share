@@ -59,6 +59,59 @@ pide un segundo sí. `"suggest_memory": false` evita que Shoko proponga por su c
 Las tres últimas reciben el `id` y la `version` de la lista. Ver y corregir contestan
 `confirmar` si hace falta repetir la petición con `"sure": true`.
 
+### Una sola memoria
+
+El iPhone, la Mac, la PC y la Raspberry tienen cada uno su copia y funcionan sin
+conexión. La Raspberry guarda la principal: cuando un aparato vuelve, trae lo que
+cambió y manda lo suyo. Si dos cambiaron lo mismo, el segundo recibe lo que hay, lo
+junta y lo vuelve a mandar; lo borrado gana siempre. Hace falta la clave maestra.
+
+Cada aparato entra con su propia clave, que se puede quitar sin tocar a los demás. La
+de `ASUNA_GLASSES__TOKEN` sirve para platicar, pero no para copiar la memoria.
+
+```bash
+asuna memoria aparato nuevo "iPhone" --tipo iphone   # iphone, mac, pc o farol
+asuna memoria aparato quitar "iPhone"
+asuna memoria estado
+```
+
+| Ruta | Qué hace |
+|---|---|
+| `GET /v1/memoria/estado` | La época, el último cambio y qué clases de cosas entiende |
+| `GET /v1/memoria/cambios?desde=N` | Lo que cambió después de N. Con `espera=25`, contesta en cuanto haya algo |
+| `POST /v1/memoria/cosas` | Manda hasta 200 cosas (`things`) y borra por id (`gone`) |
+| `HEAD`, `GET`, `PUT /v1/memoria/archivos/<sha256>` | Fotos, PDF y notas de voz, hasta 100 MB |
+| `GET /v1/memoria/respaldo` | El último respaldo, para tener otra copia |
+| `GET /v1/memoria/hoy?dia=2027-01-08` | Clases, entregas y si trae las gafas. También para el farol |
+| `GET /v1/memoria/yo` | De qué aparato es la clave. También para el farol |
+
+Cada cosa lleva `kind`, `id`, `body` (el JSON del aparato, como texto) y `base`: el
+cambio sobre el que se hizo, 0 si es nueva. Contesta `ok`, `conflict` con lo que hay,
+`gone`, `no_file` si falta subir su archivo, o `refused`. Si la época cambió, porque se
+restauró un respaldo, el aparato vuelve a comparar todo.
+
+Nada marcado `isPrivate` entra. Los recuerdos privados llegan sin texto al iPhone y a
+la Mac; para verlos se piden uno por uno.
+
+En la PC, con `ASUNA_SHARED_MEMORY__SERVER` y `ASUNA_SHARED_MEMORY__KEY`:
+
+```bash
+asuna memoria sincronizar --ensayo   # solo dice cuántos recuerdos entrarían
+asuna memoria sincronizar            # la primera vez guarda antes una copia de la base
+asuna memoria sincronizar --seguir   # se queda al día
+```
+
+Dos recuerdos que dicen lo mismo quedan en uno, el más viejo.
+
+El respaldo se hace cada noche con `ASUNA_SHARED_MEMORY__BACKUP_DIR`, mejor en otro
+disco, y `ASUNA_SHARED_MEMORY__BACKUP_KEY`, que se crea con `asuna memoria respaldo
+clave`. Guarda esa clave también fuera de la Raspberry: sin ella no se abre. En una
+Raspberry nueva, con el servicio apagado:
+
+```bash
+asuna memoria respaldo restaurar /media/usb/shoko-2027-01-08-0400.respaldo --clave-en ~/clave
+```
+
 ### Fotos
 
 Una foto solo se conversa: no puede crear recuerdos y no se guarda.

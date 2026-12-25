@@ -41,6 +41,7 @@ MIGRACIONES_PUBLICADAS = [
     "0024_local_exports.sql",
     "0025_notion_notes.sql",
     "0026_hands_tasks.sql",
+    "0027_shared_memory.sql",
 ]
 
 # Tablas del esquema tras aplicar TODAS las migraciones.
@@ -93,6 +94,15 @@ TABLAS_ESPERADAS = {
     "hands_tasks",
     "hands_steps",
     "hands_used_ids",
+    # Memoria compartida entre aparatos (migración 0027).
+    "shared_state",
+    "shared_things",
+    "shared_gone",
+    "shared_files",
+    "shared_devices",
+    "shared_facts",
+    "shared_peer_state",
+    "shared_peer_bases",
     # 0010 (session_state.created_at), 0011 (pending_actions.row_version) y
     # 0012 (reminders.row_version) añaden columnas, no tablas.
 }

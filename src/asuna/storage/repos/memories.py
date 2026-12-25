@@ -941,6 +941,73 @@ class MemoriesRepo:
 
         return await self._db.run(work)
 
+    async def same_content(
+        self, owner_id: str, canonical_hmacs: tuple[bytes, ...], except_id: str
+    ) -> MemoryRow | None:
+        """El más viejo de los recuerdos activos que dicen lo mismo, sin contar
+        `except_id`. Uno por clase en `canonical_hmacs`, para comparar entre clases."""
+        marks = ", ".join("?" for _ in canonical_hmacs)
+        row = await self._db.fetch_one(
+            "SELECT * FROM memories WHERE owner_id = ? AND status = 'active' AND id != ?"
+            f" AND canonical_hmac IN ({marks}) ORDER BY created_at, id LIMIT 1",
+            (owner_id, except_id, *canonical_hmacs),
+        )
+        return None if row is None else _row_to_model(row)
+
+    async def take_shared(
+        self,
+        row: MemoryRow,
+        term_hmacs: tuple[bytes, ...],
+        expected_version: int | None,
+        now: datetime,
+    ) -> int | None:
+        """Guarda un recuerdo que ya se confirmó en otro aparato (memoria
+        compartida). Con `expected_version` reemplaza en sitio al activo de ese
+        id, como una corrección: exige esa versión y avanza el corte de
+        contexto. Sin ella, lo da de alta. Devuelve la versión que quedó, o None
+        si cambió mientras tanto o ya hay otro igual en esa clase."""
+
+        def work(conn: sqlite3.Connection) -> int | None:
+            with transaction(conn, immediate=True):
+                twin = conn.execute(
+                    "SELECT 1 FROM memories WHERE owner_id = ? AND class = ?"
+                    " AND canonical_hmac = ? AND status = 'active' AND id != ?",
+                    (row.owner_id, row.class_, row.canonical_hmac, row.id),
+                ).fetchone()
+                if twin is not None:
+                    return None
+                current = conn.execute(
+                    "SELECT row_version, status FROM memories WHERE owner_id = ? AND id = ?",
+                    (row.owner_id, row.id),
+                ).fetchone()
+                if expected_version is None:
+                    if current is not None:
+                        return None
+                    _insert_stmt(conn, row)
+                    _insert_terms(conn, row.owner_id, row.id, term_hmacs)
+                    return row.row_version
+                if (current is None or current["status"] != "active"
+                        or current["row_version"] != expected_version):
+                    return None
+                conn.execute(
+                    "UPDATE memories SET content_ciphertext = ?, canonical_hmac = ?,"
+                    " sensitivity = ?, category_general = ?, review_due_at = ?,"
+                    " row_version = row_version + 1, updated_at = ?"
+                    " WHERE owner_id = ? AND id = ?",
+                    (row.content_ciphertext, row.canonical_hmac, row.sensitivity,
+                     row.category_general, _iso(row.review_due_at),
+                     to_utc_iso(row.updated_at), row.owner_id, row.id),
+                )
+                conn.execute(
+                    "DELETE FROM memory_terms WHERE owner_id = ? AND memory_id = ?",
+                    (row.owner_id, row.id),
+                )
+                _insert_terms(conn, row.owner_id, row.id, term_hmacs)
+                advance_cutoff_on_conn(conn, row.owner_id, now)
+                return expected_version + 1
+
+        return await self._db.run(work)
+
     async def forget_one(
         self,
         owner_id: str,

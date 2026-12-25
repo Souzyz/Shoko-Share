@@ -318,6 +318,7 @@ class TestFullRehearsal:
                 "0024_local_exports.sql",
                 "0025_notion_notes.sql",
                 "0026_hands_tasks.sql",
+                "0027_shared_memory.sql",
             ]
             assert len(actual.session.turns) == 6
             assert actual.session.summary == "resumen del ensayo de respaldo"

@@ -28,11 +28,14 @@ DOMAIN_SEARCH = "search"
 # recuerdo como extremo de un enlace. Aditivo: los tres anteriores y la
 # version de derivacion no cambian.
 DOMAIN_LINK_ENDPOINT = "link_endpoint"
+# Quinto dominio: ids, huellas y archivos de la memoria compartida. Aditivo.
+DOMAIN_SHARED = "shared_memory"
 _DOMAINS = (
     DOMAIN_CANONICAL,
     DOMAIN_EXCLUSION,
     DOMAIN_SEARCH,
     DOMAIN_LINK_ENDPOINT,
+    DOMAIN_SHARED,
 )
 
 # Versión del esquema de derivación; cambiarla invalida los digests previos.

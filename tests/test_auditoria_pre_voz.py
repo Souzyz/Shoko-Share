@@ -103,7 +103,7 @@ class TestAlmacenamiento:
         expresion = re.search(r"\((CASE.*?END)\)", sentencias, re.S).group(1)
         assert " ".join(expresion.split()) == " ".join(_RANGO_CATEGORIA_SQL.split())
         nombres = [m.name for m in discover_migrations(MIGRACIONES)]
-        assert nombres[13] == "0014_indice_rango_memoria.sql" and len(nombres) == 26
+        assert nombres[13] == "0014_indice_rango_memoria.sql" and len(nombres) == 27
         # Las anteriores no se renumeran ni se tocan; 0015 (enlaces, M2-B1) va después.
         assert nombres[12] == "0013_paginacion_keyset.sql"
         assert nombres[14] == "0015_memory_links.sql"
@@ -115,6 +115,7 @@ class TestAlmacenamiento:
             "0022_daily_routine.sql", "0023_brightspace_agenda.sql",
             "0024_local_exports.sql", "0025_notion_notes.sql",
             "0026_hands_tasks.sql",  # Manos: diario de tareas + dominio 'hands'
+            "0027_shared_memory.sql",  # Memoria compartida entre aparatos (aditiva)
         ]
 
     @pytest.mark.asyncio
