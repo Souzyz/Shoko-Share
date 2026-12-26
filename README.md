@@ -56,6 +56,11 @@ Con cada pregunta el modelo recibe qué hora es (en `ASUNA_TIMEZONE`), de qué d
 mensajes anteriores y lo que sigue en su semana, si el iPhone ya la mandó. La semana no se
 manda con `"company": true`.
 
+Cuando el farol no entiende algo, lo manda con `"lantern"`: qué oyó su otro oído, lo último
+que se dijo ahí y qué tiene puesto. Si era un pedido, Shoko contesta solo «farol: apaga la luz
+a las 22:00» y el farol lo hace. Esas órdenes se guardan para que sepa qué pidió, pero no se
+le mandan al modelo cuando pregunta otro aparato.
+
 ### Lo que recuerda
 
 | Ruta | Qué hace |

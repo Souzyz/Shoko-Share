@@ -113,6 +113,38 @@ async def test_con_alguien_mas_se_pide_no_decir_nada_privado(telefono):
         assert ["HAY ALGUIEN MÁS" in r.system for r in t.provider.captured_requests] == [False, True]
 
 
+async def test_lo_que_no_entendio_el_farol_se_lo_aclara(telefono):
+    oyo = "El otro oído del farol entendió: «paga la luz a las dies»"
+    async with telefono("farol: apaga la luz a las 22:00", "farol: recuérdame sacar la basura mañana a las 8:00", "Hi.") as t:
+        reply = await t.dice("va para la luz a las diez", spoken=True, lantern=oyo)
+        assert reply["text"] == "farol: apaga la luz a las 22:00" and "fixed" not in reply
+        # El servidor no pone recordatorios, pero el farol sí: tampoco los contesta con una frase fija.
+        reply = await t.dice("recuérdame lo de la basura mañana a las 8", spoken=True, lantern="")
+        assert reply["text"].startswith("farol: recuérdame")
+        await t.dice("hola", spoken=True)
+        assert ["TU FAROL" in r.system for r in t.provider.captured_requests] == [True, True, False]
+        assert [oyo in " ".join(m.content for m in r.messages) for r in t.provider.captured_requests] == [True, False, False]
+
+
+async def test_lo_que_se_le_ordeno_al_farol_no_llega_a_los_demas(telefono):
+    async with telefono("Hola a ti.", "farol: apaga la luz a las 22:00", "Va.", "Va.") as t:
+        await t.dice("hola")
+        await t.dice("paga la lus a las dies", spoken=True, lantern="")
+        await t.dice("¿qué cuentas?")
+        await t.dice("mejor a las once", spoken=True, lantern="")
+        iphone, farol = ([m.content for m in r.messages] for r in t.provider.captured_requests[-2:])
+        assert "Hola a ti." in iphone and "¿qué cuentas?" in iphone
+        assert not any("farol:" in m or "paga la lus" in m for m in iphone)
+        # El farol sí sabe qué pidió: «mejor a las once» habla de eso.
+        assert "paga la lus a las dies" in farol and "farol: apaga la luz a las 22:00" in farol
+
+
+async def test_sin_el_farol_un_recordatorio_se_contesta_sin_modelo(telefono):
+    async with telefono() as t:
+        assert (await t.dice("recuérdame sacar la basura mañana a las 8", spoken=True))["fixed"] is True
+        assert t.provider.call_count == 0
+
+
 async def test_lo_que_contesta_sin_modelo_va_marcado(telefono):
     async with telefono() as t:
         assert "fixed" not in await t.dice("¿Qué es la entropía?")

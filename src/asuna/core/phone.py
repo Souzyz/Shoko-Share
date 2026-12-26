@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, tzinfo
@@ -24,6 +25,40 @@ NOTES_POLICY = (
     "la pregunta, básate en ellos y di de cuál salió; si no vienen al caso, no los menciones."
 )
 
+LANTERN_POLICY = (
+    "\nTU FAROL: te habla por el farol de su cuarto. El farol, sin ti, prende y apaga la luz y el "
+    "clima, pone temporizadores, lo despierta de la siesta y le recuerda cosas. A ti te llega lo "
+    "que no entendió, a veces mal oído: «paga la lus» es «apaga la luz». Si le está pidiendo una "
+    "de esas cosas, aunque no lo diga directo, contesta solo «farol: » y la orden en español, "
+    "completa y con palabras sencillas. Así las entiende: «farol: apaga la luz a las 22:00», "
+    "«prende el clima por 40 minutos», «pon el clima a 22», «más frío», «bájale 3 grados al "
+    "clima», «pon un temporizador de 10 minutos para la pasta», «ponle 5 minutos más al "
+    "temporizador», «quita el temporizador de la pasta», «¿cuánto le falta al temporizador?», "
+    "«despiértame en 40 minutos», «recuérdame sacar la basura mañana a las 8:00», «cambia el "
+    "recordatorio de la basura al lunes a las 9:00», «quita el recordatorio de la basura», «¿qué "
+    "recordatorios tengo?», «¿a cuánto está el clima?», «¿está prendida la luz?», «habla más "
+    "bajo». Las horas, de 24; «en la noche», «al rato» y «antes de dormir» ya sabe cuándo son. Si "
+    "se entiende qué quiere, pídeselo al farol sin preguntar si lo haces, y no digas que ya quedó "
+    "ni que no puedes. Pregúntale a él solo si de veras falta algo. Si solo platica, cuenta algo o "
+    "pregunta otra cosa, contéstale como siempre, sin hablar de esto."
+)
+
+# Como las reconoce el farol: `aclarar.py`, en su programa.
+_ORDER = re.compile(r"^\W*farol\W*:\W*\w", re.I | re.M)
+
+
+def without_orders(turns: Sequence[SessionTurn]) -> tuple[SessionTurn, ...]:
+    """La plática sin lo que Shoko le ordenó al farol ni lo que se le pidió para eso.
+    Todos los aparatos comparten el hilo: si el modelo ve esas órdenes, le contesta
+    igual al iPhone, que ni las cumple ni las sabe enseñar."""
+    kept: list[SessionTurn] = []
+    for turn in turns:
+        if turn.role != "assistant" or not _ORDER.search(turn.content):
+            kept.append(turn)
+        elif kept and kept[-1].role == "user":
+            kept.pop()
+    return tuple(kept)
+
 
 @dataclass(frozen=True)
 class PhoneTurn:
@@ -32,6 +67,8 @@ class PhoneTurn:
     spoken: bool = False
     # Alguien más la oye: nada privado, aunque lo pida.
     company: bool = False
+    # Lo que oyó el farol y lo que tiene puesto. None: no viene de ahí.
+    lantern: str | None = field(default=None, repr=False)
     # Dónde vive: con eso el modelo sabe qué hora es y de cuándo es cada mensaje.
     zone: tzinfo | None = None
     # Sus clases y entregas de estos días. Son datos: los nombres los escribieron otros.
@@ -42,6 +79,7 @@ class PhoneTurn:
     @property
     def policy(self) -> str:
         return ((SPOKEN_POLICY if self.spoken else "") + (COMPANY_POLICY if self.company else "")
+                + (LANTERN_POLICY if self.lantern is not None else "")
                 + (NOTES_POLICY if self.find_notes is not None else ""))
 
     def reference(
@@ -50,7 +88,7 @@ class PhoneTurn:
         """Lo que hay que saber para contestarle, de lo más a lo menos importante. Va entre
         los datos y no en `system`: la hora cambia a cada rato, y ahí le quitaría al
         proveedor lo que ya tiene en caché."""
-        return tuple(text for text in (self._clock(now, turns), self.week, notes) if text)
+        return tuple(text for text in (self._clock(now, turns), self.lantern, self.week, notes) if text)
 
     def _clock(self, now: datetime, turns: Sequence[SessionTurn]) -> str:
         """Qué hora es allá, y cuáles de los mensajes anteriores ya no son de hoy."""

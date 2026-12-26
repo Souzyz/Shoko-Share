@@ -58,6 +58,8 @@ class Message(_Strict):
     spoken: bool = False
     # Alguien más va a oír la respuesta.
     company: bool = False
+    # Lo manda el farol: qué oyó y qué tiene puesto. Con esto Shoko le puede aclarar una orden.
+    lantern: str | None = Field(default=None, max_length=2000, repr=False)
     # False: en la app está apagado «Proponerme qué recordar».
     suggest_memory: bool = True
 
@@ -174,7 +176,7 @@ def add_shoko_routes(
             session_id, message.text,
             phone=PhoneTurn(
                 suggest_memory=message.suggest_memory, spoken=message.spoken,
-                company=message.company, zone=zone,
+                company=message.company, zone=zone, lantern=message.lantern,
                 # Con alguien más no se manda: lo que el modelo no sabe no lo puede decir.
                 week=None if message.company else await week(),
                 find_notes=None if message.company or door.notes is None else find_notes))

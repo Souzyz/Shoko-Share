@@ -79,7 +79,7 @@ from asuna.documents.models import (
     PdfError, PdfSelection, select_excerpts, with_pdf_sources, PDF_FOOTER, document_scope_text,
     explicit_web_with_document,
 )
-from asuna.core.phone import PhoneTurn
+from asuna.core.phone import PhoneTurn, without_orders
 from asuna.core.photo import GlassesTurn
 from asuna.core.presence.copy import (
     SIN_COPY,
@@ -1110,10 +1110,16 @@ class ConversationService:
                     turno=turno,
                 )
 
+        # El farol sí pone recordatorios y sí avisa: aquí solo llega lo que no entendió, para que
+        # el modelo se lo aclare.
+        from_lantern = phone is not None and phone.lantern is not None
+        if from_lantern and decision.category is ScopeCategory.REMINDER_INTENT:
+            decision = decision.model_copy(update={"category": ScopeCategory.ALLOWED_PERSONAL})
+
         # A request for future support is operational, not permission for the
         # model to promise autonomous contact. Explicit positive reminders keep
         # the real capability below. A denial cannot become a reminder proposal.
-        followup = future_support_intent(cleaned_text)
+        followup = None if from_lantern else future_support_intent(cleaned_text)
         if followup is not None and (
             decision.category is ScopeCategory.ALLOWED_PERSONAL
             or (followup is FollowupIntent.NO_SCHEDULE
@@ -1732,6 +1738,8 @@ class ConversationService:
         # SQLite. Frontera provider-independiente.
         cutoff = None if estado is None else estado.cutoff_at
         snapshot = snapshot_after_cutoff(snapshot, cutoff)
+        if phone is None or phone.lantern is None:
+            snapshot = snapshot.model_copy(update={"turns": without_orders(snapshot.turns)})
         records = working_after_cutoff(records, cutoff)
 
         # Recuperación de memoria personal (ambiental, con puertas de
