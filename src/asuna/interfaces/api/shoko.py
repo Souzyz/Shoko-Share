@@ -60,6 +60,8 @@ class Message(_Strict):
     company: bool = False
     # Lo manda el farol: qué oyó y qué tiene puesto. Con esto Shoko le puede aclarar una orden.
     lantern: str | None = Field(default=None, max_length=2000, repr=False)
+    # Lo manda la app si sabe leer una ficha: lo último que apuntó y lo que contestó sin el modelo.
+    app: str | None = Field(default=None, max_length=2000, repr=False)
     # False: en la app está apagado «Proponerme qué recordar».
     suggest_memory: bool = True
 
@@ -176,7 +178,7 @@ def add_shoko_routes(
             session_id, message.text,
             phone=PhoneTurn(
                 suggest_memory=message.suggest_memory, spoken=message.spoken,
-                company=message.company, zone=zone, lantern=message.lantern,
+                company=message.company, zone=zone, lantern=message.lantern, app=message.app,
                 # Con alguien más no se manda: lo que el modelo no sabe no lo puede decir.
                 week=None if message.company else await week(),
                 find_notes=None if message.company or door.notes is None else find_notes))
@@ -197,8 +199,10 @@ def add_shoko_routes(
 
     async def send_message(body: bytes) -> dict:
         message = _parse(Message, body)
+        # Lo que lo acompaña cambia de un intento a otro: solo el mensaje dice si es el mismo.
+        same = message.model_dump_json(exclude={"lantern", "app"}).encode()
         return await door.ledger.run(
-            message.message_id, hashlib.sha256(body).digest(), lambda: talk(message))
+            message.message_id, hashlib.sha256(same).digest(), lambda: talk(message))
 
     async def decide(body: bytes) -> dict:
         decision = _parse(Decision, body)

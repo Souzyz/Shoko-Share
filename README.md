@@ -61,6 +61,12 @@ que se dijo ahí y qué tiene puesto. Si era un pedido, Shoko contesta solo «fa
 a las 22:00» y el farol lo hace. Esas órdenes se guardan para que sepa qué pidió, pero no se
 le mandan al modelo cuando pregunta otro aparato.
 
+La app hace lo mismo con `"app"`: lo último que apuntó y lo que contestó sin el modelo. Si era un
+pedido, Shoko contesta solo «ficha: {"wish":"remind","what":"comprar la leche","when":"hoy a las
+6"}», con pedazos de lo que se dijo; la app revisa que así sea, saca la fecha y lo hace, y antes de
+mover o quitar algo pregunta. `wish` es `remind`, `schedule`, `note`, `rename`, `move`, `remove` o
+`undo`; lo demás (`what`, `about`, `when`, `who`, `place`, `question`) va solo si hace falta.
+
 ### Lo que recuerda
 
 | Ruta | Qué hace |

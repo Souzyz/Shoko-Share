@@ -17,6 +17,7 @@ from asuna.app import build_app
 from asuna.config.settings import AsunaSettings
 from asuna.core.dates import in_words
 from asuna.core.memory.models import MemoryClass
+from asuna.core.phone import tidy_card
 from asuna.interfaces.api.glasses import CAPTURES_PATH, HEALTH_PATH, create_glasses_app
 from asuna.interfaces.api.shoko import (
     CORRECT_PATH, FORGET_PATH, MEMORIES_PATH, MESSAGES_PATH, PROPOSALS_PATH, SHOW_PATH,
@@ -139,6 +140,46 @@ async def test_lo_que_se_le_ordeno_al_farol_no_llega_a_los_demas(telefono):
         assert "paga la lus a las dies" in farol and "farol: apaga la luz a las 22:00" in farol
 
 
+async def test_lo_que_no_entendio_la_app_vuelve_en_una_ficha(telefono):
+    apunto = "Lo último que apuntó: «Ir a cenar»."
+    ficha = '{"wish":"remind","what":"comprar la leche","when":"hoy a las 6"}'
+    # Con saltos de línea y comillas de código: así la revisión la tomaría por un programa.
+    async with telefono(f"Sure!\n```\nficha: {ficha.replace(',', ',' + chr(10) + '  ')}\n```", f"ficha: {ficha}", "Hi.") as t:
+        reply = await t.dice("oye fíjate que la leche, pues ya sabes, hoy tipo a las 6", app=apunto)
+        assert reply["text"] == f"ficha: {ficha}" and "fixed" not in reply
+        # El servidor no pone recordatorios, pero la app sí: tampoco los contesta con una frase fija.
+        reply = await t.dice("recuérdame lo de la leche, tipo a las 6", app="")
+        assert reply["text"] == f"ficha: {ficha}"
+        await t.dice("hola")
+        assert ["SU APP" in r.system for r in t.provider.captured_requests] == [True, True, False]
+        assert [apunto in " ".join(m.content for m in r.messages) for r in t.provider.captured_requests] == [True, False, False]
+
+
+async def test_las_fichas_solo_las_ve_la_app(telefono):
+    ficha = 'ficha: {"wish":"remind","what":"comprar la leche"}'
+    async with telefono("Hola a ti.", ficha, "farol: apaga la luz a las 22:00", "Va.", "Va.", "Va.") as t:
+        await t.dice("hola")
+        await t.dice("la leche, ya sabes", app="")
+        await t.dice("paga la lus a las dies", spoken=True, lantern="")
+        for extra in ({}, {"app": ""}, {"lantern": ""}):
+            await t.dice("¿qué cuentas?", **extra)
+        gafas, app, farol = ([m.content for m in r.messages] for r in t.provider.captured_requests[-3:])
+        assert ["la leche, ya sabes" in seen for seen in (gafas, app, farol)] == [False, True, False]
+        assert ["paga la lus a las dies" in seen for seen in (gafas, app, farol)] == [False, False, True]
+        assert all("Hola a ti." in seen for seen in (gafas, app, farol))
+
+
+@pytest.mark.parametrize("text, tidy", [
+    ("Hi there.", "Hi there."), (None, None),
+    ("Mi ficha: la tengo en la mesa.", "Mi ficha: la tengo en la mesa."),
+    ('**ficha:** {"wish":"undo"}', 'ficha: {"wish":"undo"}'),
+    ('ficha: {"wish":"undo"} ¡Listo!', 'ficha: {"wish":"undo"}'),
+    ('ficha: {"wish":"rem', "ficha: {}"),
+])
+def test_de_una_ficha_solo_sale_la_ficha(text, tidy):
+    assert tidy_card(text) == tidy
+
+
 async def test_sin_el_farol_un_recordatorio_se_contesta_sin_modelo(telefono):
     async with telefono() as t:
         assert (await t.dice("recuérdame sacar la basura mañana a las 8", spoken=True))["fixed"] is True
@@ -216,6 +257,8 @@ async def test_reintentar_no_vuelve_a_preguntar(telefono):
         mensaje = {"message_id": str(uuid.uuid4()), "text": "hola"}
         primera = await t.http.post(MESSAGES_PATH, json=mensaje)
         assert (await t.http.post(MESSAGES_PATH, json=mensaje)).json() == primera.json()
+        # Al reintentar, lo último que apuntó la app ya puede ser otra cosa.
+        assert (await t.http.post(MESSAGES_PATH, json={**mensaje, "app": "Apuntó otra cosa."})).json() == primera.json()
         assert t.provider.call_count == 1
         otra = await t.http.post(MESSAGES_PATH, json={**mensaje, "text": "otra"})
         assert otra.status_code == 409

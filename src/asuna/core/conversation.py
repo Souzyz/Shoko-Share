@@ -79,7 +79,7 @@ from asuna.documents.models import (
     PdfError, PdfSelection, select_excerpts, with_pdf_sources, PDF_FOOTER, document_scope_text,
     explicit_web_with_document,
 )
-from asuna.core.phone import PhoneTurn, without_orders
+from asuna.core.phone import PhoneTurn, tidy_card, without_orders
 from asuna.core.photo import GlassesTurn
 from asuna.core.presence.copy import (
     SIN_COPY,
@@ -1110,16 +1110,16 @@ class ConversationService:
                     turno=turno,
                 )
 
-        # El farol sí pone recordatorios y sí avisa: aquí solo llega lo que no entendió, para que
-        # el modelo se lo aclare.
-        from_lantern = phone is not None and phone.lantern is not None
-        if from_lantern and decision.category is ScopeCategory.REMINDER_INTENT:
+        # El farol y la app sí ponen recordatorios y sí avisan: aquí solo llega lo que no
+        # entendieron, para que el modelo se lo aclare.
+        acts = phone is not None and phone.acts
+        if acts and decision.category is ScopeCategory.REMINDER_INTENT:
             decision = decision.model_copy(update={"category": ScopeCategory.ALLOWED_PERSONAL})
 
         # A request for future support is operational, not permission for the
         # model to promise autonomous contact. Explicit positive reminders keep
         # the real capability below. A denial cannot become a reminder proposal.
-        followup = None if from_lantern else future_support_intent(cleaned_text)
+        followup = None if acts else future_support_intent(cleaned_text)
         if followup is not None and (
             decision.category is ScopeCategory.ALLOWED_PERSONAL
             or (followup is FollowupIntent.NO_SCHEDULE
@@ -1738,8 +1738,7 @@ class ConversationService:
         # SQLite. Frontera provider-independiente.
         cutoff = None if estado is None else estado.cutoff_at
         snapshot = snapshot_after_cutoff(snapshot, cutoff)
-        if phone is None or phone.lantern is None:
-            snapshot = snapshot.model_copy(update={"turns": without_orders(snapshot.turns)})
+        snapshot = snapshot.model_copy(update={"turns": without_orders(snapshot.turns, phone)})
         records = working_after_cutoff(records, cutoff)
 
         # Recuperación de memoria personal (ambiental, con puertas de
@@ -1970,6 +1969,9 @@ class ConversationService:
                     complete=False, refused=response.refused,
                 )
             response = response.model_copy(update={"text": admitted_text})
+
+        if phone is not None and phone.app is not None:
+            response = response.model_copy(update={"text": tidy_card(response.text)})
 
         # Extrae (sin ejecutar) la sugerencia de memoria del modelo.
         # Fail-closed: si la herramienta no se declaró, una sugerencia que
